@@ -31,25 +31,25 @@ cargo run --release                            # serves http://127.0.0.1:3000
 
 Environment variables:
 
-| Variable | Default | Description |
-|---|---|---|
-| `WEBBLE_ADDR` | `127.0.0.1:3000` | Address to listen on |
-| `WEBBLE_STATIC_DIR` | `frontend/dist` | Directory with the built frontend |
+| Variable            | Default          | Description                       |
+| ------------------- | ---------------- | --------------------------------- |
+| `WEBBLE_ADDR`       | `127.0.0.1:3000` | Address to listen on              |
+| `WEBBLE_STATIC_DIR` | `frontend/dist`  | Directory with the built frontend |
 
 Without a frontend build, the server still runs and the JSON API is available
 under `/api`.
 
 ## API overview
 
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/state` | Current adapter and devices snapshot |
-| GET | `/api/events` | SSE stream of state changes and GATT values |
-| POST | `/api/adapter/power` | Power the adapter on/off |
-| POST | `/api/scan/start`, `/api/scan/stop` | Start / stop BLE scanning |
-| POST | `/api/devices/{id}/connect`, `/disconnect`, `/pair` | Device operations |
-| GET | `/api/devices/{id}/gatt` | GATT tree for a connected device |
-| POST | `/api/gatt/read`, `/write`, `/notify` | GATT operations |
+| Method | Path                                                | Description                                 |
+| ------ | --------------------------------------------------- | ------------------------------------------- |
+| GET    | `/api/state`                                        | Current adapter and devices snapshot        |
+| GET    | `/api/events`                                       | SSE stream of state changes and GATT values |
+| POST   | `/api/adapter/power`                                | Power the adapter on/off                    |
+| POST   | `/api/scan/start`, `/api/scan/stop`                 | Start / stop BLE scanning                   |
+| POST   | `/api/devices/{id}/connect`, `/disconnect`, `/pair` | Device operations                           |
+| GET    | `/api/devices/{id}/gatt`                            | GATT tree for a connected device            |
+| POST   | `/api/gatt/read`, `/write`, `/notify`               | GATT operations                             |
 
 Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 
@@ -62,6 +62,24 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [ ] **M2 — Tooling & docs**: Makefile, `.gitignore`, README, initial git repo
 - [ ] **M3 — Backend hardening**: BlueZ pairing agent, multi-adapter support,
       forget/trust device, integration tests for the GATT tree
+
+## M1 plan checklist (`plan.md`)
+
+- [x] 1. Scaffold frontend & tooling
+- [ ] 2. Utilitas murni: konversi write & helper tampilan + Vitest
+- [ ] 3. Klien API & transport SSE
+- [ ] 4. State global + reducer SSE + tests
+- [ ] 5. State per-device: GATT tree, log, notify, coalescing + tests
+- [ ] 6. Orkestrasi boot, SSE reconnect, dan routing hash
+- [ ] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
+- [ ] 8. Toolbar global
+- [ ] 9. Device list
+- [ ] 10. Detail device: header + properties + connect/disconnect/pair
+- [ ] 11. GATT tree: tampilan, refresh, read, notify
+- [ ] 12. Write panel 3 mode
+- [ ] 13. Log per device
+- [ ] 14. Hardening edge case & error/loading
+- [ ] 15. Verifikasi akhir & build
 
 ## License
 
