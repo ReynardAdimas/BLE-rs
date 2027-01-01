@@ -1039,6 +1039,30 @@ pub async fn start_event_loop(state: &AppState) -> zbus::Result<()> {
     Ok(())
 }
 
+fn adapter_sort_key(adapter: &AdapterInfo) -> (u8, u32, &str) {
+    match adapter
+        .id
+        .strip_prefix("hci")
+        .and_then(|number| number.parse::<u32>().ok())
+    {
+        Some(number) => (0, number, adapter.path.as_str()),
+        None => (1, 0, adapter.path.as_str()),
+    }
+}
+
+fn sort_adapters(adapters: &mut [AdapterInfo]) {
+    adapters.sort_by(|a, b| adapter_sort_key(a).cmp(&adapter_sort_key(b)));
+}
+
+/// Keeps the current adapter while it is still known, otherwise picks the
+/// preferred candidate: lowest numeric `hciN`, then other adapters by path.
+fn select_adapter(adapters: &[AdapterInfo], current: Option<&AdapterInfo>) -> Option<AdapterInfo> {
+    current
+        .and_then(|cur| adapters.iter().find(|a| a.path == cur.path))
+        .or_else(|| adapters.iter().min_by(|a, b| adapter_sort_key(a).cmp(&adapter_sort_key(b))))
+        .cloned()
+}
+
 async fn load_initial(conn: &Connection, state: &AppState) -> zbus::Result<usize> {
     let objects = get_managed_objects(conn).await?;
     let now = now_ms();
@@ -1057,16 +1081,17 @@ async fn load_initial(conn: &Connection, state: &AppState) -> zbus::Result<usize
         }
     }
 
-    adapters.sort_by(|a, b| a.path.cmp(&b.path));
-    let adapter = adapters.into_iter().next();
+    sort_adapters(&mut adapters);
     let count = devices.len();
 
     let mut snap = state.write_snapshot();
+    let adapter = select_adapter(&adapters, snap.adapter.as_ref());
     snap.devices = devices
         .into_iter()
         .filter(|d| adapter.as_ref().map(|a| a.id == d.adapter).unwrap_or(false))
         .map(|d| (d.id.clone(), d))
         .collect();
+    snap.adapters = adapters;
     snap.adapter = adapter;
     Ok(count)
 }
@@ -1136,6 +1161,9 @@ fn update_adapter(state: &Store, path: &str, changed: &InterfaceMap, invalidated
     };
     let mut adapter = existing;
     adapter.apply_props(changed, invalidated);
+    if let Some(known) = snap.adapters.iter_mut().find(|a| a.path == path) {
+        *known = adapter.clone();
+    }
     snap.adapter = Some(adapter.clone());
     drop(snap);
     state.publish(ServerEvent::Adapter {
@@ -1205,20 +1233,25 @@ fn handle_interfaces_added(
 
     if let Some(props) = interfaces.get("org.bluez.Adapter1") {
         let adapter = AdapterInfo::from_props(path, props);
-        let mut snap = state.write_snapshot();
-        let adopt = snap
-            .adapter
-            .as_ref()
-            .map(|a| a.path == path)
-            .unwrap_or(true);
-        if !adopt {
-            return;
+        let (selected, publish) = {
+            let mut snap = state.write_snapshot();
+            if let Some(known) = snap.adapters.iter_mut().find(|a| a.path == path) {
+                *known = adapter;
+            } else {
+                snap.adapters.push(adapter);
+            }
+            sort_adapters(&mut snap.adapters);
+            let previous = snap.adapter.clone();
+            let selected = select_adapter(&snap.adapters, previous.as_ref());
+            let publish = selected.as_ref().is_some_and(|s| {
+                s.path == path || previous.as_ref().is_some_and(|p| p.path != s.path)
+            });
+            snap.adapter = selected.clone();
+            (selected, publish)
+        };
+        if publish {
+            state.publish(ServerEvent::Adapter { adapter: selected });
         }
-        snap.adapter = Some(adapter.clone());
-        drop(snap);
-        state.publish(ServerEvent::Adapter {
-            adapter: Some(adapter),
-        });
         return;
     }
 
@@ -1271,6 +1304,7 @@ fn handle_interfaces_removed(state: &Store, path: &str, interfaces: &[String]) {
     if interfaces.iter().any(|i| i == "org.bluez.Adapter1") {
         let removed = {
             let mut snap = state.write_snapshot();
+            snap.adapters.retain(|a| a.path != path);
             if snap.adapter.as_ref().map(|a| a.path == path).unwrap_or(false) {
                 snap.adapter = None;
                 let adapter_id = path.rsplit('/').next().unwrap_or("").to_string();
@@ -1454,7 +1488,9 @@ mod tests {
         let store = Store::new();
         {
             let mut snap = store.write_snapshot();
-            snap.adapter = Some(AdapterInfo::from_props(ADAPTER_PATH, &adapter_props()));
+            let adapter = AdapterInfo::from_props(ADAPTER_PATH, &adapter_props());
+            snap.adapters = vec![adapter.clone()];
+            snap.adapter = Some(adapter);
             snap.devices.insert(
                 DEVICE_ID.to_string(),
                 DeviceInfo::from_props(DEVICE_PATH, &InterfaceMap::new(), 100).unwrap(),
@@ -2690,6 +2726,148 @@ mod tests {
             ),
         );
         assert!(drain(&mut rx).is_empty());
+    }
+
+    fn mock_adapter_props(powered: bool) -> InterfaceMap {
+        let mut map = adapter_props();
+        map.insert("Powered".to_string(), OwnedValue::from(powered));
+        map
+    }
+
+    fn adapter_at(path: &str) -> AdapterInfo {
+        AdapterInfo::from_props(path, &adapter_props())
+    }
+
+    #[test]
+    fn select_adapter_prefers_lowest_numeric_hci_and_other_adapters_last() {
+        let mut adapters = vec![
+            adapter_at("/org/bluez/usb0"),
+            adapter_at("/org/bluez/hci10"),
+            adapter_at("/org/bluez/hci2"),
+            adapter_at("/org/bluez/hci0"),
+        ];
+        sort_adapters(&mut adapters);
+        let ids: Vec<&str> = adapters.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["hci0", "hci2", "hci10", "usb0"]);
+
+        assert_eq!(select_adapter(&adapters, None).unwrap().id, "hci0");
+
+        let current = adapter_at("/org/bluez/hci2");
+        assert_eq!(
+            select_adapter(&adapters, Some(&current)).unwrap().id,
+            "hci2"
+        );
+
+        let gone = adapter_at("/org/bluez/hci7");
+        assert_eq!(select_adapter(&adapters, Some(&gone)).unwrap().id, "hci0");
+    }
+
+    #[test]
+    fn select_adapter_orders_non_hci_adapters_by_path() {
+        let adapters = vec![adapter_at("/org/bluez/usb10"), adapter_at("/org/bluez/usb2")];
+        assert_eq!(select_adapter(&adapters, None).unwrap().id, "usb10");
+    }
+
+    #[tokio::test]
+    async fn load_initial_picks_lowest_numeric_hci_adapter() {
+        let (mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        for path in ["/org/bluez/hci10", "/org/bluez/hci2", "/org/bluez/hci0"] {
+            mock.insert_object(path, "org.bluez.Adapter1", mock_adapter_props(true));
+        }
+        let state = AppState::new(conn);
+
+        load_initial(&state.conn, &state).await.unwrap();
+
+        assert_eq!(state.adapter().unwrap().id, "hci0");
+        let snap = state.read_snapshot();
+        let ids: Vec<&str> = snap.adapters.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["hci0", "hci2", "hci10"]);
+    }
+
+    #[tokio::test]
+    async fn load_initial_without_adapter_leaves_adapter_none() {
+        let (_mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        let state = AppState::new(conn);
+
+        load_initial(&state.conn, &state).await.unwrap();
+
+        let snap = state.read_snapshot();
+        assert!(snap.adapter.is_none());
+        assert!(snap.adapters.is_empty());
+        assert!(snap.devices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn load_initial_keeps_powered_off_adapter_active() {
+        let (mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        mock.insert_object(
+            "/org/bluez/hci0",
+            "org.bluez.Adapter1",
+            mock_adapter_props(false),
+        );
+        mock.insert_object(
+            "/org/bluez/hci1",
+            "org.bluez.Adapter1",
+            mock_adapter_props(true),
+        );
+        let state = AppState::new(conn);
+
+        load_initial(&state.conn, &state).await.unwrap();
+
+        let adapter = state.adapter().unwrap();
+        assert_eq!(adapter.id, "hci0");
+        assert!(!adapter.powered);
+    }
+
+    #[tokio::test]
+    async fn load_initial_keeps_current_adapter_when_still_present() {
+        let (mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        mock.insert_object(
+            "/org/bluez/hci0",
+            "org.bluez.Adapter1",
+            mock_adapter_props(true),
+        );
+        mock.insert_object(
+            "/org/bluez/hci2",
+            "org.bluez.Adapter1",
+            mock_adapter_props(true),
+        );
+        let state = AppState::new(conn);
+        state.write_snapshot().adapter = Some(adapter_at("/org/bluez/hci2"));
+
+        load_initial(&state.conn, &state).await.unwrap();
+
+        assert_eq!(state.adapter().unwrap().id, "hci2");
+    }
+
+    #[test]
+    fn interfaces_added_lower_adapter_does_not_replace_active_adapter() {
+        let store = Store::new();
+        {
+            let mut snap = store.write_snapshot();
+            let active = adapter_at("/org/bluez/hci2");
+            snap.adapters = vec![active.clone()];
+            snap.adapter = Some(active);
+        }
+        let mut rx = store.subscribe();
+
+        handle_signal(
+            &store,
+            &interfaces_added(
+                "/org/bluez/hci0",
+                HashMap::from([("org.bluez.Adapter1".to_string(), adapter_props())]),
+            ),
+        );
+
+        assert!(drain(&mut rx).is_empty());
+        assert_eq!(store.adapter().unwrap().id, "hci2");
+        let ids: Vec<String> = store
+            .read_snapshot()
+            .adapters
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        assert_eq!(ids, ["hci0", "hci2"]);
     }
 
     #[test]

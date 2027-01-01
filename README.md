@@ -31,11 +31,11 @@ cargo run --release                            # serves http://127.0.0.1:3000
 
 Environment variables:
 
-| Variable            | Default          | Description                       |
-| ------------------- | ---------------- | --------------------------------- |
-| `WEBBLE_ADDR`       | `127.0.0.1:3000` | Address to listen on              |
-| `WEBBLE_ALLOW_REMOTE` | unset          | Set to `1` to allow binding beyond loopback (unauthenticated) |
-| `WEBBLE_STATIC_DIR` | `frontend/dist`  | Directory with the built frontend |
+| Variable              | Default          | Description                                                   |
+| --------------------- | ---------------- | ------------------------------------------------------------- |
+| `WEBBLE_ADDR`         | `127.0.0.1:3000` | Address to listen on                                          |
+| `WEBBLE_ALLOW_REMOTE` | unset            | Set to `1` to allow binding beyond loopback (unauthenticated) |
+| `WEBBLE_STATIC_DIR`   | `frontend/dist`  | Directory with the built frontend                             |
 
 Without a frontend build, the server still runs and the JSON API is available
 under `/api`.
@@ -68,7 +68,7 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 Detailed plan: `plan.md`.
 
 - [x] 0. Design decisions confirmed
-- [ ] 1. Internal adapter registry and lowest `hciN` selection
+- [x] 1. Internal adapter registry and lowest `hciN` selection
 - [ ] 2. Adapter failover wired into the event loop
 - [ ] 3. Pairing agent registration and shutdown lifecycle
 - [ ] 4. User pairing window and agent request policy

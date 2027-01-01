@@ -18,6 +18,8 @@ pub fn now_ms() -> u64 {
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub adapter: Option<AdapterInfo>,
+    /// Every adapter BlueZ has reported, in internal preference order.
+    pub adapters: Vec<AdapterInfo>,
     pub devices: HashMap<String, DeviceInfo>,
 }
 
