@@ -70,8 +70,8 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [x] 3. Klien API & transport SSE
 - [x] 4. State global + reducer SSE + tests
 - [x] 5. State per-device: GATT tree, log, notify, coalescing + tests
-- [ ] 6. Orkestrasi boot, SSE reconnect, dan routing hash
-- [ ] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
+- [x] 6. Orkestrasi boot, SSE reconnect, dan routing hash
+- [x] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
 - [ ] 8. Toolbar global
 - [ ] 9. Device list
 - [ ] 10. Detail device: header + properties + connect/disconnect/pair
