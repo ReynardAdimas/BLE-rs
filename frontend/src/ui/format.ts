@@ -27,6 +27,14 @@ export function formatTimestamp(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
 }
 
+/** Signal bar count (1–4) for an RSSI value in dBm. */
+export function rssiBars(rssi: number): number {
+  if (rssi >= -55) return 4;
+  if (rssi >= -67) return 3;
+  if (rssi >= -78) return 2;
+  return 1;
+}
+
 export function sortDevices<T extends DeviceLike>(devices: readonly T[]): T[] {
   return [...devices].sort((a, b) => {
     const an = deviceName(a).toLowerCase();

@@ -1,14 +1,18 @@
 import { getState, openEventStream, setPower, startScan, stopScan } from "./api";
 import { createStore } from "./state";
+import { createDevicesView } from "./ui/devices";
 import { deviceName } from "./ui/format";
 import { createLayout, renderSidebar, type Layout } from "./ui/layout";
-import { applyRoute, DEVICES_HASH, parseRoute, type Route } from "./ui/router";
+import { applyRoute, DEVICES_HASH, formatRoute, parseRoute, type Route } from "./ui/router";
 import { renderToolbar } from "./ui/toolbar";
 import "./style.css";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 const store = createStore();
 const layout: Layout | null = app ? createLayout(app) : null;
+const devicesView = createDevicesView({
+  onOpenDevice: (id) => navigate(formatRoute({ kind: "device", id })),
+});
 
 let applyingRoute = false;
 let lastHasSnapshot = store.getState().hasSnapshot;
@@ -119,6 +123,14 @@ function renderToast(state: ReturnType<typeof store.getState>): void {
 
 function renderContent(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
+  if (state.activeTab === null) {
+    if (layout.content.firstElementChild !== devicesView.element) {
+      layout.content.replaceChildren(devicesView.element);
+    }
+    devicesView.render(state);
+    return;
+  }
+
   const card = document.createElement("section");
   card.className = "mx-auto max-w-3xl rounded-xl border border-white/10 bg-card p-5 shadow-sm";
 
@@ -127,24 +139,13 @@ function renderContent(state: ReturnType<typeof store.getState>): void {
   const sub = document.createElement("p");
   sub.className = "mt-1 text-sm text-ink-secondary";
 
-  if (state.activeTab !== null) {
-    const device = state.devices[state.activeTab];
-    const name = device ? deviceName(device) : state.activeTab;
-    heading.textContent = name;
-    heading.title = name;
-    sub.textContent = device
-      ? `${device.address}${device.connected ? " · Connected" : ""}`
-      : "Device no longer available";
-  } else {
-    heading.textContent = "Devices";
-    const count = Object.keys(state.devices).length;
-    const adapter = state.adapter;
-    sub.textContent = adapter
-      ? `${count} device${count === 1 ? "" : "s"} · Adapter ${
-          adapter.name || adapter.alias || adapter.id
-        }${adapter.powered ? " powered" : " powered off"}`
-      : "No Bluetooth adapter or BlueZ unavailable.";
-  }
+  const device = state.devices[state.activeTab];
+  const name = device ? deviceName(device) : state.activeTab;
+  heading.textContent = name;
+  heading.title = name;
+  sub.textContent = device
+    ? `${device.address}${device.connected ? " · Connected" : ""}`
+    : "Device no longer available";
 
   card.append(heading, sub);
   layout.content.replaceChildren(card);

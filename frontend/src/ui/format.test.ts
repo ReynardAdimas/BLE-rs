@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { deviceName, filterDevices, formatTimestamp, hexToAscii, sortDevices } from "./format";
+import {
+  deviceName,
+  filterDevices,
+  formatTimestamp,
+  hexToAscii,
+  rssiBars,
+  sortDevices,
+} from "./format";
 
 describe("deviceName", () => {
   it("falls back name -> alias -> address", () => {
@@ -82,5 +89,18 @@ describe("filterDevices", () => {
 
   it("returns empty when nothing matches", () => {
     expect(filterDevices(list, "nope")).toEqual([]);
+  });
+});
+
+describe("rssiBars", () => {
+  it("maps dBm to 1-4 bars", () => {
+    expect(rssiBars(-40)).toBe(4);
+    expect(rssiBars(-55)).toBe(4);
+    expect(rssiBars(-56)).toBe(3);
+    expect(rssiBars(-67)).toBe(3);
+    expect(rssiBars(-68)).toBe(2);
+    expect(rssiBars(-78)).toBe(2);
+    expect(rssiBars(-79)).toBe(1);
+    expect(rssiBars(-100)).toBe(1);
   });
 });
