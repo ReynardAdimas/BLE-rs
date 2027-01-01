@@ -133,6 +133,8 @@ async function runRead(id: string, path: string, kind: GattKind): Promise<void> 
   store.dispatch({ type: "action_busy", id, action: key, busy: true });
   try {
     const result = await readGatt(path, kind);
+    const current = store.getState();
+    if (!(id in current.tabs) || !current.devices[id]?.connected) return;
     store.dispatch({
       type: "gatt_read_result",
       id,
@@ -184,10 +186,43 @@ async function runWrite(
   }
 }
 
+let lastToast = store.getState().toast;
+
+type PopoverElement = HTMLElement & {
+  showPopover?: () => void;
+  hidePopover?: () => void;
+};
+
+function openToastPopover(element: HTMLElement): void {
+  const el = element as PopoverElement;
+  try {
+    if (el.matches(":popover-open")) el.hidePopover?.();
+  } catch {
+    // :popover-open unsupported
+  }
+  try {
+    el.showPopover?.();
+  } catch {
+    // Popover API unsupported; the fixed-position container still shows the toast.
+  }
+}
+
+function closeToastPopover(element: HTMLElement): void {
+  const el = element as PopoverElement;
+  try {
+    if (el.matches(":popover-open")) el.hidePopover?.();
+  } catch {
+    // :popover-open unsupported
+  }
+}
+
 function renderToast(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
   const toast = state.toast;
+  if (toast === lastToast) return;
+  lastToast = toast;
   if (!toast) {
+    closeToastPopover(layout.toast);
     layout.toast.replaceChildren();
     return;
   }
@@ -212,6 +247,7 @@ function renderToast(state: ReturnType<typeof store.getState>): void {
 
   wrap.append(message, close);
   layout.toast.replaceChildren(wrap);
+  openToastPopover(layout.toast);
 }
 
 function renderContent(state: ReturnType<typeof store.getState>): void {

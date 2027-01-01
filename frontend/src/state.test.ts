@@ -465,6 +465,24 @@ describe("per-device GATT state", () => {
     expect(s.tabs["hci0:A"].notifyBusy).toEqual({});
     expect(s.tabs["hci0:A"].actionBusy).toEqual({});
   });
+
+  it("clears selectedPath when the tree is cleared or a refresh fails", () => {
+    let s = openedTab(true, tree());
+    s = reduce(s, { type: "select_path", id: "hci0:A", path: CHAR_PATH });
+    s = reduce(s, { type: "device", device: device("hci0:A", { connected: false }) });
+    expect(s.tabs["hci0:A"].selectedPath).toBeNull();
+
+    s = reduce(s, { type: "device", device: device("hci0:A", { connected: true }) });
+    s = reduce(s, { type: "gatt_refresh_begin", id: "hci0:A" });
+    let token = s.tabs["hci0:A"].refreshToken!;
+    s = reduce(s, { type: "gatt_refresh_success", id: "hci0:A", token, services: tree() });
+    s = reduce(s, { type: "select_path", id: "hci0:A", path: CHAR_PATH });
+    s = reduce(s, { type: "gatt_refresh_request", id: "hci0:A" });
+    s = reduce(s, { type: "gatt_refresh_begin", id: "hci0:A" });
+    token = s.tabs["hci0:A"].refreshToken!;
+    s = reduce(s, { type: "gatt_refresh_error", id: "hci0:A", token, error: "404" });
+    expect(s.tabs["hci0:A"].selectedPath).toBeNull();
+  });
 });
 
 describe("GATT tree refresh", () => {
@@ -624,5 +642,20 @@ describe("GATT tree refresh", () => {
     calls[0].resolve({ services: tree() });
     await flushMicrotasks();
     expect(store.getState().tabs).toEqual({});
+  });
+
+  it("ignores stale errors after disconnect or tab close", async () => {
+    const first = setup();
+    first.store.dispatch({ type: "device", device: device("hci0:A", { connected: false }) });
+    first.calls[0].reject(new Error("stale error"));
+    await flushMicrotasks();
+    expect(first.store.getState().tabs["hci0:A"].error).toBeNull();
+    expect(first.store.getState().tabs["hci0:A"].loading).toBe(false);
+
+    const second = setup();
+    second.store.dispatch({ type: "close_tab", id: "hci0:A" });
+    second.calls[0].reject(new Error("stale error"));
+    await flushMicrotasks();
+    expect(second.store.getState().tabs).toEqual({});
   });
 });

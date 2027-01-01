@@ -34,7 +34,7 @@ export function createLayout(mount: HTMLElement): Layout {
         <div class="shrink-0" data-slot="banners"></div>
         <main class="min-h-0 flex-1 overflow-y-auto p-4 md:p-6" data-slot="content"></main>
       </div>
-      <div class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2" data-slot="toast" aria-live="polite"></div>
+      <div class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2" data-slot="toast" aria-live="polite" popover="manual"></div>
     </div>
   `;
   return {

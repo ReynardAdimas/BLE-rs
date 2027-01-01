@@ -78,7 +78,7 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [x] 11. GATT tree: tampilan, refresh, read, notify
 - [x] 12. Write panel 3 mode
 - [x] 13. Log per device
-- [ ] 14. Hardening edge case & error/loading
+- [x] 14. Hardening edge case & error/loading
 - [ ] 15. Verifikasi akhir & build
 
 ## License

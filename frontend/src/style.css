@@ -60,4 +60,18 @@
   dialog::backdrop {
     background: rgb(0 0 0 / 0.5);
   }
+
+  [popover] {
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+  }
+
+  [popover]:not(:popover-open) {
+    display: none;
+  }
 }

@@ -141,6 +141,7 @@ function clearTreeTab(tab: DeviceTabState): DeviceTabState {
     services: [],
     loading: false,
     error: null,
+    selectedPath: null,
     refreshToken: null,
     refreshQueued: false,
   };
@@ -194,8 +195,7 @@ function withValueHex(
   services: ServiceInfo[],
   path: string,
   valueHex: string,
-): { services: ServiceInfo[]; name: string | null; found: boolean } {
-  let found = false;
+): { services: ServiceInfo[]; name: string | null; found: boolean } {  let found = false;
   let changed = false;
   let name: string | null = null;
   const next = services.map((service) => {
@@ -245,6 +245,18 @@ function findNodeName(services: ServiceInfo[], path: string): string | null {
     }
   }
   return null;
+}
+
+function hasNodePath(services: ServiceInfo[], path: string): boolean {
+  for (const service of services) {
+    for (const characteristic of service.characteristics) {
+      if (characteristic.path === path) return true;
+      for (const descriptor of characteristic.descriptors) {
+        if (descriptor.path === path) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function closeTabsForMissingDevices(
@@ -437,6 +449,10 @@ export function reduce(state: AppState, action: Action): AppState {
         refreshToken: null,
         error: null,
         loading: tab.refreshQueued,
+        selectedPath:
+          tab.selectedPath !== null && hasNodePath(action.services, tab.selectedPath)
+            ? tab.selectedPath
+            : null,
       };
       return { ...state, tabs: { ...state.tabs, [action.id]: nextTab } };
     }
@@ -455,6 +471,7 @@ export function reduce(state: AppState, action: Action): AppState {
         refreshToken: null,
         error: action.error,
         loading: tab.refreshQueued,
+        selectedPath: null,
       };
       return { ...state, tabs: { ...state.tabs, [action.id]: nextTab } };
     }
