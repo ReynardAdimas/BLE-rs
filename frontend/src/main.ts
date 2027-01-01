@@ -1,8 +1,9 @@
-import { getState, openEventStream } from "./api";
+import { getState, openEventStream, setPower, startScan, stopScan } from "./api";
 import { createStore } from "./state";
 import { deviceName } from "./ui/format";
 import { createLayout, renderSidebar, type Layout } from "./ui/layout";
 import { applyRoute, DEVICES_HASH, parseRoute, type Route } from "./ui/router";
+import { renderToolbar } from "./ui/toolbar";
 import "./style.css";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -39,16 +40,51 @@ function applyCurrentRoute(): void {
 
 function renderBanners(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
-  if (state.sseStatus !== "reconnecting") {
-    layout.banners.replaceChildren();
-    return;
+  const banners: HTMLElement[] = [];
+  if (state.hasSnapshot && state.adapter === null) {
+    const banner = document.createElement("div");
+    banner.className =
+      "border-b border-danger/30 bg-danger/10 px-4 py-2 text-center text-sm font-medium text-danger";
+    banner.setAttribute("role", "alert");
+    banner.textContent = "No Bluetooth adapter or BlueZ unavailable.";
+    banners.push(banner);
   }
-  const banner = document.createElement("div");
-  banner.className =
-    "border-b border-warning/30 bg-warning/10 px-4 py-2 text-center text-sm font-medium text-warning";
-  banner.setAttribute("role", "status");
-  banner.textContent = "Reconnecting…";
-  layout.banners.replaceChildren(banner);
+  if (state.sseStatus === "reconnecting") {
+    const banner = document.createElement("div");
+    banner.className =
+      "border-b border-warning/30 bg-warning/10 px-4 py-2 text-center text-sm font-medium text-warning";
+    banner.setAttribute("role", "status");
+    banner.textContent = "Reconnecting…";
+    banners.push(banner);
+  }
+  layout.banners.replaceChildren(...banners);
+}
+
+async function runPower(powered: boolean): Promise<void> {
+  if (store.getState().busy.power) return;
+  store.dispatch({ type: "busy", action: "power", busy: true });
+  try {
+    await setPower(powered);
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+  } finally {
+    store.dispatch({ type: "busy", action: "power", busy: false });
+  }
+}
+
+async function runScanToggle(): Promise<void> {
+  const state = store.getState();
+  if (!state.adapter || state.busy.scan) return;
+  const stopping = state.adapter.discovering;
+  store.dispatch({ type: "busy", action: "scan", busy: true });
+  try {
+    if (stopping) await stopScan();
+    else await startScan();
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+  } finally {
+    store.dispatch({ type: "busy", action: "scan", busy: false });
+  }
 }
 
 function renderToast(state: ReturnType<typeof store.getState>): void {
@@ -120,6 +156,10 @@ function render(): void {
   renderSidebar(layout, state, {
     select: navigate,
     close: (id) => store.dispatch({ type: "close_tab", id }),
+  });
+  renderToolbar(layout.toolbar, state, {
+    onPowerChange: (powered) => void runPower(powered),
+    onScanToggle: () => void runScanToggle(),
   });
   renderBanners(state);
   renderToast(state);

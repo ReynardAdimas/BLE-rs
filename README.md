@@ -72,7 +72,7 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [x] 5. State per-device: GATT tree, log, notify, coalescing + tests
 - [x] 6. Orkestrasi boot, SSE reconnect, dan routing hash
 - [x] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
-- [ ] 8. Toolbar global
+- [x] 8. Toolbar global
 - [ ] 9. Device list
 - [ ] 10. Detail device: header + properties + connect/disconnect/pair
 - [ ] 11. GATT tree: tampilan, refresh, read, notify
