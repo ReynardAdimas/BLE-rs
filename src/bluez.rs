@@ -815,6 +815,12 @@ pub async fn pair_device(state: &AppState, id: &str) -> Result<(), ApiError> {
     let device = state
         .device(&id)
         .ok_or_else(|| ApiError::not_found(format!("Unknown device: {id}")))?;
+    if device.paired {
+        return Ok(());
+    }
+    let _pairing = state
+        .begin_pairing()
+        .ok_or_else(|| ApiError::conflict("Pairing already in progress"))?;
     let proxy = device_proxy(&state.conn, &device.path)
         .await
         .map_err(|e| zbus_error("Could not access the device", e))?;
@@ -2303,6 +2309,38 @@ mod tests {
         assert!(is_already_paired(&merr("org.bluez.Error.AlreadyExists", "")));
         assert!(is_already_paired(&merr("org.bluez.Error.AlreadyPaired", "")));
         assert!(!is_already_paired(&merr("org.bluez.Error.Failed", "")));
+    }
+
+    #[tokio::test]
+    async fn pairing_uses_single_window_and_releases_it_on_failure() {
+        let (mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        mock.insert_object(
+            DEVICE_PATH,
+            "org.bluez.Device1",
+            props([("Paired", OwnedValue::from(false))]),
+        );
+        let state = AppState::new(conn);
+        {
+            let mut snap = state.write_snapshot();
+            snap.devices.insert(
+                DEVICE_ID.to_string(),
+                DeviceInfo::from_props(DEVICE_PATH, &InterfaceMap::new(), 100).unwrap(),
+            );
+        }
+
+        let guard = state.begin_pairing().unwrap();
+        let err = pair_device(&state, DEVICE_ID).await.unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert!(!mock.calls().iter().any(|c| c.member == "Pair"));
+        drop(guard);
+
+        mock.fail_next("Pair", "org.bluez.Error.NotPermitted", "denied");
+        let err = pair_device(&state, DEVICE_ID).await.unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::FORBIDDEN);
+        let next_guard = state
+            .begin_pairing()
+            .expect("pairing window must be released after failure");
+        drop(next_guard);
     }
 
     #[test]

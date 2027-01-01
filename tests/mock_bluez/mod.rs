@@ -27,6 +27,7 @@ pub struct CallRecord {
     pub path: String,
     pub interface: String,
     pub member: String,
+    pub args: Vec<String>,
 }
 
 #[derive(Default)]
@@ -284,6 +285,22 @@ async fn reply_error(
     let _ = server.reply_error(&msg.header(), name, &detail).await;
 }
 
+fn recorded_args(msg: &Message, interface: &str, member: &str) -> Vec<String> {
+    match (interface, member) {
+        ("org.bluez.AgentManager1", "RegisterAgent") => msg
+            .body()
+            .deserialize::<(OwnedObjectPath, String)>()
+            .map(|(path, capability)| vec![path.to_string(), capability])
+            .unwrap_or_default(),
+        ("org.bluez.AgentManager1", "UnregisterAgent" | "RequestDefaultAgent") => msg
+            .body()
+            .deserialize::<(OwnedObjectPath,)>()
+            .map(|(path,)| vec![path.to_string()])
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 async fn handle_call(server: &Connection, shared: &Arc<Mutex<MockState>>, msg: &Message) {
     let header = msg.header();
     let path = header.path().map(|p| p.to_string()).unwrap_or_default();
@@ -296,6 +313,7 @@ async fn handle_call(server: &Connection, shared: &Arc<Mutex<MockState>>, msg: &
             path: path.clone(),
             interface: interface.clone(),
             member: member.clone(),
+            args: recorded_args(msg, &interface, &member),
         });
         take_failure(&mut state, &member)
     };
@@ -356,6 +374,36 @@ async fn handle_call(server: &Connection, shared: &Arc<Mutex<MockState>>, msg: &
                     msg,
                     "org.freedesktop.DBus.Error.UnknownObject",
                     "Unknown object or interface",
+                )
+                .await;
+            }
+        }
+        ("org.bluez.AgentManager1", "RegisterAgent") => {
+            if msg
+                .body()
+                .deserialize::<(OwnedObjectPath, String)>()
+                .is_ok()
+            {
+                reply_ok(server, msg).await;
+            } else {
+                reply_error(
+                    server,
+                    msg,
+                    "org.freedesktop.DBus.Error.InvalidArgs",
+                    "Expected (os)",
+                )
+                .await;
+            }
+        }
+        ("org.bluez.AgentManager1", "UnregisterAgent" | "RequestDefaultAgent") => {
+            if msg.body().deserialize::<(OwnedObjectPath,)>().is_ok() {
+                reply_ok(server, msg).await;
+            } else {
+                reply_error(
+                    server,
+                    msg,
+                    "org.freedesktop.DBus.Error.InvalidArgs",
+                    "Expected (o)",
                 )
                 .await;
             }

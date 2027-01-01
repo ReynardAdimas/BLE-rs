@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -57,11 +58,52 @@ pub enum ServerEvent {
     },
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AgentStatus {
+    #[default]
+    Unregistered,
+    Registered,
+    Failed(String),
+}
+
+/// Single active user-initiated pairing window.
+#[derive(Clone, Default)]
+pub struct PairingWindow {
+    active: Arc<AtomicBool>,
+}
+
+impl PairingWindow {
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub fn try_open(&self) -> Option<PairingGuard> {
+        self.active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        Some(PairingGuard {
+            active: self.active.clone(),
+        })
+    }
+}
+
+pub struct PairingGuard {
+    active: Arc<AtomicBool>,
+}
+
+impl Drop for PairingGuard {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
 /// Mirrored BlueZ state, the event channel and the shutdown signal; everything
 /// the signal handlers touch, without the D-Bus connection.
 #[derive(Clone)]
 pub struct Store {
     snapshot: Arc<RwLock<Snapshot>>,
+    agent: Arc<RwLock<AgentStatus>>,
+    pairing: PairingWindow,
     events: broadcast::Sender<ServerEvent>,
     shutdown: watch::Sender<bool>,
 }
@@ -72,6 +114,8 @@ impl Store {
         let (shutdown, _) = watch::channel(false);
         Self {
             snapshot: Arc::new(RwLock::new(Snapshot::default())),
+            agent: Arc::new(RwLock::new(AgentStatus::default())),
+            pairing: PairingWindow::default(),
             events,
             shutdown,
         }
@@ -109,6 +153,22 @@ impl Store {
 
     pub fn device(&self, id: &str) -> Option<DeviceInfo> {
         self.read_snapshot().devices.get(id).cloned()
+    }
+
+    pub fn agent_status(&self) -> AgentStatus {
+        self.agent.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_agent_status(&self, status: AgentStatus) {
+        *self.agent.write().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+
+    pub fn pairing_window(&self) -> PairingWindow {
+        self.pairing.clone()
+    }
+
+    pub fn begin_pairing(&self) -> Option<PairingGuard> {
+        self.pairing.try_open()
     }
 
     /// Full state event with devices in deterministic order.
@@ -391,6 +451,18 @@ mod tests {
         assert_eq!(d["manufacturerData"], json!([]));
         assert_eq!(d["lastSeen"], 1000);
         assert!(d.get("address_type").is_none());
+    }
+
+    #[test]
+    fn pairing_window_allows_only_one_guard_and_releases_on_drop() {
+        let store = Store::new();
+        assert!(!store.pairing_window().is_active());
+        let guard = store.begin_pairing().unwrap();
+        assert!(store.pairing_window().is_active());
+        assert!(store.begin_pairing().is_none());
+        drop(guard);
+        assert!(!store.pairing_window().is_active());
+        assert!(store.begin_pairing().is_some());
     }
 
     #[test]

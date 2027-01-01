@@ -1,3 +1,4 @@
+mod agent;
 mod api;
 mod bluez;
 mod error;
@@ -45,10 +46,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let conn = zbus::Connection::system()
         .await
         .map_err(|e| format!("could not connect to the system D-Bus: {e}"))?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
     let state = state::AppState::new(conn);
-    bluez::start_event_loop(&state)
-        .await
-        .map_err(|e| format!("could not subscribe to BlueZ signals: {e}"))?;
+    if let Err(err) = agent::register(&state).await {
+        tracing::warn!("agent: could not register the BlueZ pairing agent: {err}");
+    }
+    if let Err(err) = bluez::start_event_loop(&state).await {
+        if let Err(unregister_err) = agent::unregister(&state).await {
+            tracing::warn!("agent: could not unregister the BlueZ pairing agent: {unregister_err}");
+        }
+        return Err(format!("could not subscribe to BlueZ signals: {err}").into());
+    }
 
     let index = Path::new(&static_dir).join("index.html");
     if !index.exists() {
@@ -60,20 +68,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let static_files = ServeDir::new(&static_dir).not_found_service(ServeFile::new(index));
 
     let shutdown_state = state.clone();
+    let unregister_state = state.clone();
     let app = Router::new()
         .nest("/api", api::router())
         .fallback_service(static_files)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("WebBLE listening on http://{addr}");
-    axum::serve(listener, app)
+    let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             shutdown_state.shutdown();
         })
-        .await?;
+        .await;
+    if let Err(err) = agent::unregister(&unregister_state).await {
+        tracing::warn!("agent: could not unregister the BlueZ pairing agent: {err}");
+    }
+    serve_result?;
     Ok(())
 }
 

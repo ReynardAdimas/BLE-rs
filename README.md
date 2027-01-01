@@ -69,8 +69,8 @@ Detailed plan: `plan.md`.
 
 - [x] 0. Design decisions confirmed
 - [x] 1. Internal adapter registry and lowest `hciN` selection
-- [ ] 2. Adapter failover wired into the event loop
-- [ ] 3. Pairing agent registration and shutdown lifecycle
+- [x] 2. Adapter failover wired into the event loop
+- [x] 3. Pairing agent registration and shutdown lifecycle
 - [ ] 4. User pairing window and agent request policy
 - [ ] 5. `POST /api/devices/{id}/trust`
 - [ ] 6. `POST /api/devices/{id}/forget`
