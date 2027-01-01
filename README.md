@@ -63,6 +63,21 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [ ] **M2 — Backend hardening**: BlueZ pairing agent, multi-adapter support,
       forget/trust device, integration tests for the GATT tree
 
+## M2 implementation checklist
+
+Detailed plan: `plan.md`.
+
+- [x] 0. Design decisions confirmed
+- [ ] 1. Internal adapter registry and lowest `hciN` selection
+- [ ] 2. Adapter failover wired into the event loop
+- [ ] 3. Pairing agent registration and shutdown lifecycle
+- [ ] 4. User pairing window and agent request policy
+- [ ] 5. `POST /api/devices/{id}/trust`
+- [ ] 6. `POST /api/devices/{id}/forget`
+- [ ] 7. GATT tree integration tests through the API router
+- [ ] 8. Documentation updated (`README.md`, `backend.md`)
+- [ ] 9. Final checks (`cargo fmt`, `cargo clippy`, `cargo test`)
+
 ## License
 
 MIT
