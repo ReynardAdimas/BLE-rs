@@ -57,29 +57,10 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 
 - [x] **M0 — Backend core**: BlueZ D-Bus integration, in-memory state mirror,
       SSE event stream, REST API, GATT tree builder, error mapping, unit tests
-- [ ] **M1 — Frontend SPA**: Vite + TypeScript UI — device list, device detail,
+- [x] **M1 — Frontend SPA**: Vite + TypeScript UI — device list, device detail,
       GATT tree, read/write/notify, live value log
-- [ ] **M2 — Tooling & docs**: Makefile, `.gitignore`, README, initial git repo
-- [ ] **M3 — Backend hardening**: BlueZ pairing agent, multi-adapter support,
+- [ ] **M2 — Backend hardening**: BlueZ pairing agent, multi-adapter support,
       forget/trust device, integration tests for the GATT tree
-
-## M1 plan checklist (`plan.md`)
-
-- [x] 1. Scaffold frontend & tooling
-- [x] 2. Utilitas murni: konversi write & helper tampilan + Vitest
-- [x] 3. Klien API & transport SSE
-- [x] 4. State global + reducer SSE + tests
-- [x] 5. State per-device: GATT tree, log, notify, coalescing + tests
-- [x] 6. Orkestrasi boot, SSE reconnect, dan routing hash
-- [x] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
-- [x] 8. Toolbar global
-- [x] 9. Device list
-- [x] 10. Detail device: header + properties + connect/disconnect/pair
-- [x] 11. GATT tree: tampilan, refresh, read, notify
-- [x] 12. Write panel 3 mode
-- [x] 13. Log per device
-- [x] 14. Hardening edge case & error/loading
-- [ ] 15. Verifikasi akhir & build
 
 ## License
 
