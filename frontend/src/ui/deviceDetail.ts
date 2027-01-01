@@ -246,26 +246,27 @@ function renderProperties(device: DeviceInfo): HTMLElement {
 export function createDeviceDetailView(handlers: DeviceDetailHandlers): DeviceDetailView {
   const element = document.createElement("div");
   element.className = "mx-auto flex w-full max-w-4xl flex-col gap-4";
+  const headerHost = document.createElement("div");
+  const propertiesHost = document.createElement("div");
   const gattTree = createGattTreeView(handlers);
+  element.append(headerHost, propertiesHost, gattTree.element);
 
   return {
     element,
     render(state, id) {
       const device = state.devices[id];
+      gattTree.render(state, id);
       if (!device) {
         const message = document.createElement("div");
         message.className =
           "rounded-xl border border-white/10 bg-card p-4 text-sm text-ink-secondary shadow-sm";
         message.textContent = "Device no longer available.";
-        element.replaceChildren(message);
+        headerHost.replaceChildren(message);
+        propertiesHost.replaceChildren();
         return;
       }
-      gattTree.render(state, id);
-      element.replaceChildren(
-        renderHeader(device, state, id, handlers),
-        renderProperties(device),
-        gattTree.element,
-      );
+      headerHost.replaceChildren(renderHeader(device, state, id, handlers));
+      propertiesHost.replaceChildren(renderProperties(device));
     },
   };
 }

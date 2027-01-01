@@ -6,12 +6,25 @@ import type {
 } from "../api";
 import type { AppState, DeviceTabState } from "../state";
 import { hexToAscii } from "./format";
+import {
+  createWriteForm,
+  type GattWriteType,
+  type WriteTarget,
+} from "./writeForm";
 
 export interface GattTreeHandlers {
   onRefresh(id: string): void;
   onRead(id: string, path: string, kind: GattKind): void;
   onNotify(id: string, path: string, enable: boolean): void;
   onWrite(id: string, path: string, kind: GattKind): void;
+  onCloseWrite(id: string): void;
+  onWriteSubmit(
+    id: string,
+    path: string,
+    kind: GattKind,
+    valueHex: string,
+    writeType: GattWriteType,
+  ): Promise<number | null>;
 }
 
 export interface GattTreeView {
@@ -178,6 +191,36 @@ function nodeLabel(info: { name: string | null; uuid: string }): string {
   return info.name ?? info.uuid;
 }
 
+function findWriteTarget(id: string, services: ServiceInfo[], path: string): WriteTarget | null {
+  for (const service of services) {
+    for (const characteristic of service.characteristics) {
+      if (characteristic.path === path) {
+        return {
+          id,
+          path,
+          kind: "characteristic",
+          name: characteristic.name,
+          uuid: characteristic.uuid,
+          flags: characteristic.flags,
+        };
+      }
+      for (const descriptor of characteristic.descriptors) {
+        if (descriptor.path === path) {
+          return {
+            id,
+            path,
+            kind: "descriptor",
+            name: descriptor.name,
+            uuid: descriptor.uuid,
+            flags: descriptor.flags,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function renderDescriptor(
   descriptor: DescriptorInfo,
   tab: DeviceTabState,
@@ -299,6 +342,23 @@ export function createGattTreeView(handlers: GattTreeHandlers): GattTreeView {
   const element = document.createElement("section");
   element.className = "rounded-xl border border-white/10 bg-card p-4 shadow-sm md:p-5";
 
+  const topHost = document.createElement("div");
+  const bodyHost = document.createElement("div");
+  const writeForm = createWriteForm({
+    onSubmit: (target, valueHex, writeType) =>
+      handlers.onWriteSubmit(
+        target.id,
+        target.path,
+        target.kind,
+        valueHex,
+        writeType,
+      ),
+    onClose: () => {
+      if (lastId !== null) handlers.onCloseWrite(lastId);
+    },
+  });
+  element.append(topHost, bodyHost, writeForm.element);
+
   const expanded = new Set<string>();
   let lastState: AppState | null = null;
   let lastId: string | null = null;
@@ -413,18 +473,16 @@ export function createGattTreeView(handlers: GattTreeHandlers): GattTreeView {
       top.append(controls);
     }
 
-    element.replaceChildren(top);
+    topHost.replaceChildren(top);
+    bodyHost.replaceChildren();
 
     if (!connected || !tab) {
       const hint = document.createElement("div");
       hint.className =
         "mt-3 rounded-[10px] border border-dashed border-white/10 px-3 py-6 text-center text-sm text-ink-secondary";
       hint.textContent = "Connect the device to view GATT services";
-      element.append(hint);
-      return;
-    }
-
-    if (error !== null) {
+      bodyHost.append(hint);
+    } else if (error !== null) {
       const errorBox = document.createElement("div");
       errorBox.className =
         "mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-danger/30 bg-danger/10 p-3";
@@ -438,35 +496,38 @@ export function createGattTreeView(handlers: GattTreeHandlers): GattTreeView {
         handlers.onRefresh(id),
       );
       errorBox.append(message, retry);
-      element.append(errorBox);
-      return;
-    }
-
-    if (loading && services.length === 0) {
+      bodyHost.append(errorBox);
+    } else if (loading && services.length === 0) {
       const loadingBox = document.createElement("div");
       loadingBox.className =
         "mt-3 flex items-center justify-center gap-2 rounded-[10px] border border-dashed border-white/10 px-3 py-6 text-sm text-ink-secondary";
       loadingBox.setAttribute("role", "status");
       loadingBox.append(makeSpinner(), document.createTextNode("Loading GATT services…"));
-      element.append(loadingBox);
-      return;
-    }
-
-    if (services.length === 0) {
+      bodyHost.append(loadingBox);
+    } else if (services.length === 0) {
       const empty = document.createElement("div");
       empty.className =
         "mt-3 rounded-[10px] border border-dashed border-white/10 px-3 py-6 text-center text-sm text-ink-secondary";
       empty.textContent = "No GATT services found.";
-      element.append(empty);
-      return;
+      bodyHost.append(empty);
+    } else {
+      const list = document.createElement("div");
+      list.className = "mt-3 flex flex-col gap-2";
+      for (const service of services) {
+        list.append(renderService(service, tab, id));
+      }
+      bodyHost.append(list);
     }
 
-    const list = document.createElement("div");
-    list.className = "mt-3 flex flex-col gap-2";
-    for (const service of services) {
-      list.append(renderService(service, tab, id));
-    }
-    element.append(list);
+    const target =
+      connected && tab?.selectedPath
+        ? findWriteTarget(id, services, tab.selectedPath)
+        : null;
+    const writeBusy =
+      target !== null && tab !== undefined
+        ? tab.actionBusy[`write:${target.path}`] === true
+        : false;
+    writeForm.render(target, writeBusy);
   }
 
   return { element, render };

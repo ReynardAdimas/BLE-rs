@@ -9,6 +9,7 @@ import {
   setPower,
   startScan,
   stopScan,
+  writeGatt,
   type GattKind,
 } from "./api";
 import { createStore } from "./state";
@@ -17,6 +18,7 @@ import { createDevicesView } from "./ui/devices";
 import { createLayout, renderSidebar, type Layout } from "./ui/layout";
 import { applyRoute, DEVICES_HASH, formatRoute, parseRoute, type Route } from "./ui/router";
 import { renderToolbar } from "./ui/toolbar";
+import type { GattWriteType } from "./ui/writeForm";
 import "./style.css";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -159,6 +161,29 @@ async function runNotify(id: string, path: string, enable: boolean): Promise<voi
   }
 }
 
+async function runWrite(
+  id: string,
+  path: string,
+  kind: GattKind,
+  valueHex: string,
+  writeType: GattWriteType,
+): Promise<number | null> {
+  const tab = store.getState().tabs[id];
+  if (!tab) return null;
+  const key = `write:${path}`;
+  if (tab.actionBusy[key]) return null;
+  store.dispatch({ type: "action_busy", id, action: key, busy: true });
+  try {
+    const result = await writeGatt(path, kind, valueHex, writeType);
+    return result.byteCount;
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+    return null;
+  } finally {
+    store.dispatch({ type: "action_busy", id, action: key, busy: false });
+  }
+}
+
 function renderToast(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
   const toast = state.toast;
@@ -214,13 +239,17 @@ function renderContent(state: ReturnType<typeof store.getState>): void {
       onRead: (deviceId, path, kind) => void runRead(deviceId, path, kind),
       onNotify: (deviceId, path, enable) => void runNotify(deviceId, path, enable),
       onWrite: (deviceId, path) => store.dispatch({ type: "select_path", id: deviceId, path }),
+      onCloseWrite: (deviceId) =>
+        store.dispatch({ type: "select_path", id: deviceId, path: null }),
+      onWriteSubmit: (deviceId, path, kind, valueHex, writeType) =>
+        runWrite(deviceId, path, kind, valueHex, writeType),
     });
     detailViews.set(id, view);
   }
-  view.render(state, id);
   if (layout.content.firstElementChild !== view.element) {
     layout.content.replaceChildren(view.element);
   }
+  view.render(state, id);
 }
 
 function render(): void {
