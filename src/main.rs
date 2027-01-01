@@ -32,7 +32,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|_| EnvFilter::new("webble=info,tower_http=warn")),
         )
         .compact()
-        .init();
+        .try_init()
+        .map_err(|e| format!("could not initialise logging: {e}"))?;
 
     let addr: SocketAddr = std::env::var("WEBBLE_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3000".into())

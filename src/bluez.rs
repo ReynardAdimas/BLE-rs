@@ -425,7 +425,7 @@ fn get<T: TryFrom<OwnedValue>>(props: &InterfaceMap, key: &str) -> Option<T> {
 }
 
 fn owned_str(value: &str) -> OwnedValue {
-    OwnedValue::try_from(Value::from(value)).expect("strings are valid OwnedValues")
+    OwnedValue::from(zbus::Str::from(value))
 }
 
 fn valid_address(address: &str) -> bool {
@@ -998,7 +998,7 @@ pub async fn start_event_loop(state: &AppState) -> zbus::Result<()> {
     let mut stream = MessageStream::for_match_rule(
         rule,
         &state.conn,
-        Some(NonZeroUsize::new(2048).expect("nonzero")),
+        NonZeroUsize::new(2048),
     )
     .await?;
 
