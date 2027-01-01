@@ -46,10 +46,6 @@ impl ApiError {
     pub fn gateway_timeout(message: impl Into<String>) -> Self {
         Self::new(StatusCode::GATEWAY_TIMEOUT, message)
     }
-
-    pub fn _internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
-    }
 }
 
 impl std::fmt::Display for ApiError {
@@ -178,7 +174,6 @@ mod tests {
             ApiError::gateway_timeout("x").status,
             StatusCode::GATEWAY_TIMEOUT
         );
-        assert_eq!(ApiError::_internal("x").status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
             ApiError::new(StatusCode::IM_A_TEAPOT, "short and stout").status,
             StatusCode::IM_A_TEAPOT

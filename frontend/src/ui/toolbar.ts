@@ -1,27 +1,9 @@
 import type { AppState } from "../state";
+import { makeBadge, makeSpinner } from "./dom";
 
 export interface ToolbarHandlers {
   onPowerChange(powered: boolean): void;
   onScanToggle(): void;
-}
-
-function makeBadge(text: string, tone: "success" | "warning"): HTMLSpanElement {
-  const badge = document.createElement("span");
-  const tones = {
-    success: "border-success/30 bg-success/15 text-success",
-    warning: "border-warning/30 bg-warning/15 text-warning",
-  };
-  badge.className = `inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${tones[tone]}`;
-  badge.textContent = text;
-  return badge;
-}
-
-function makeSpinner(): HTMLSpanElement {
-  const spinner = document.createElement("span");
-  spinner.className =
-    "inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent";
-  spinner.setAttribute("aria-hidden", "true");
-  return spinner;
 }
 
 function confirmPowerOff(onConfirm: () => void): void {

@@ -38,6 +38,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let addr: SocketAddr = std::env::var("WEBBLE_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3000".into())
         .parse()?;
+    let allow_remote = matches!(std::env::var("WEBBLE_ALLOW_REMOTE").as_deref(), Ok("1"));
+    bind_allowed(addr, allow_remote)?;
     let static_dir = std::env::var("WEBBLE_STATIC_DIR").unwrap_or_else(|_| "frontend/dist".into());
 
     let conn = zbus::Connection::system()
@@ -75,6 +77,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn bind_allowed(addr: SocketAddr, allow_remote: bool) -> Result<(), String> {
+    if addr.ip().is_loopback() || allow_remote {
+        return Ok(());
+    }
+    Err(format!(
+        "WEBBLE_ADDR={addr} listens beyond loopback; set WEBBLE_ALLOW_REMOTE=1 to allow unauthenticated network access"
+    ))
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -93,5 +104,18 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_binds_by_default_and_remote_requires_opt_in() {
+        assert!(bind_allowed("127.0.0.1:3000".parse().unwrap(), false).is_ok());
+        assert!(bind_allowed("[::1]:3000".parse().unwrap(), false).is_ok());
+        assert!(bind_allowed("0.0.0.0:3000".parse().unwrap(), false).is_err());
+        assert!(bind_allowed("0.0.0.0:3000".parse().unwrap(), true).is_ok());
     }
 }

@@ -386,6 +386,7 @@ mod tests {
             services_resolved: false,
             legacy_pairing: false,
             uuids: Vec::new(),
+            uuid_names: Default::default(),
             manufacturer_data: Vec::new(),
             service_data: Vec::new(),
             class: None,
@@ -930,7 +931,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, json!({ "ok": true, "byteCount": 1 }));
-        assert_eq!(mock.last_write_type().as_deref(), Some("request"));
+        assert_eq!(mock.last_write_type(), None);
 
         for enable in [true, true, false, false] {
             let (status, body) = send(
@@ -962,6 +963,70 @@ mod tests {
             body["error"],
             "Not authorized. The device may need to be paired or trusted first (pair first)"
         );
+    }
+
+    #[tokio::test]
+    async fn mock_bluez_signals_drive_event_loop_and_gatt_value() {
+        let (state, mock) = test_env().await;
+        seed_mock_adapter(&mock);
+        mock.insert_object(
+            DEVICE_PATH,
+            "org.bluez.Device1",
+            mock_map([
+                ("Address", v_str("AA:BB:CC:DD:EE:FF")),
+                ("Connected", zbus::OwnedVariant::from(true)),
+            ]),
+        );
+        seed_mock_gatt(&mock);
+
+        crate::bluez::start_event_loop(&state).await.unwrap();
+        assert_eq!(state.adapter().unwrap().id, "hci0");
+        assert!(state.device(DEVICE_ID).is_some());
+
+        let mut rx = state.subscribe();
+        mock.emit_properties_changed(
+            DEVICE_PATH,
+            "org.bluez.Device1",
+            mock_map([("Connected", zbus::OwnedVariant::from(false))]),
+            &[],
+        )
+        .await
+        .unwrap();
+        let connected = timeout(Duration::from_secs(1), async {
+            loop {
+                if let ServerEvent::Device { device } = rx.recv().await.unwrap() {
+                    if device.id == DEVICE_ID {
+                        return device.connected;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!connected);
+        assert!(!state.device(DEVICE_ID).unwrap().connected);
+
+        crate::bluez::write_gatt(
+            &state,
+            GattKind::Characteristic,
+            CHAR_PATH,
+            vec![0x42],
+            None,
+        )
+        .await
+        .unwrap();
+        let value = timeout(Duration::from_secs(1), async {
+            loop {
+                if let ServerEvent::GattValue { path, value, .. } = rx.recv().await.unwrap() {
+                    if path == CHAR_PATH {
+                        return value;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(value, "42");
     }
 
 }

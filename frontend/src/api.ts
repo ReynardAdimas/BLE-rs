@@ -39,6 +39,7 @@ export interface DeviceInfo {
   servicesResolved: boolean;
   legacyPairing: boolean;
   uuids: string[];
+  uuidNames?: Record<string, string>;
   manufacturerData: ManufacturerData[];
   serviceData: ServiceData[];
   class: number | null;

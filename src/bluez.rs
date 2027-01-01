@@ -206,6 +206,7 @@ pub struct DeviceInfo {
     pub services_resolved: bool,
     pub legacy_pairing: bool,
     pub uuids: Vec<String>,
+    pub uuid_names: HashMap<String, String>,
     pub manufacturer_data: Vec<ManufacturerData>,
     pub service_data: Vec<ServiceData>,
     pub class: Option<u32>,
@@ -236,6 +237,7 @@ impl DeviceInfo {
             services_resolved: false,
             legacy_pairing: false,
             uuids: Vec::new(),
+            uuid_names: HashMap::new(),
             manufacturer_data: Vec::new(),
             service_data: Vec::new(),
             class: None,
@@ -295,6 +297,13 @@ impl DeviceInfo {
         }
         if props.contains_key("UUIDs") {
             self.uuids = get::<Vec<String>>(props, "UUIDs").unwrap_or_default();
+            self.uuid_names = self
+                .uuids
+                .iter()
+                .filter_map(|uuid| {
+                    uuid_names::name_for(uuid).map(|name| (uuid.clone(), name.to_string()))
+                })
+                .collect();
             saw_advertisement = true;
         }
         if props.contains_key("ManufacturerData") {
@@ -350,6 +359,7 @@ impl DeviceInfo {
                 }
                 "UUIDs" => {
                     self.uuids.clear();
+                    self.uuid_names.clear();
                     saw_advertisement = true;
                 }
                 "ManufacturerData" => {
@@ -853,26 +863,31 @@ pub enum GattKind {
 
 pub fn validate_gatt_path(path: &str, kind: GattKind) -> Result<(), ApiError> {
     let invalid = || ApiError::bad_request("Invalid GATT object path");
-    if !path.starts_with("/org/bluez/") || path.contains("..") {
+    let Some(rest) = path.strip_prefix("/org/bluez/") else {
+        return Err(invalid());
+    };
+    let segments: Vec<&str> = rest.split('/').collect();
+    if segments
+        .iter()
+        .any(|s| s.is_empty() || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    {
         return Err(invalid());
     }
-    let last = path.rsplit('/').next().unwrap_or("");
-    match kind {
-        GattKind::Characteristic => {
-            if last.starts_with("char") && !path.contains("/desc") {
-                Ok(())
-            } else {
-                Err(invalid())
-            }
-        }
-        GattKind::Descriptor => {
-            if last.starts_with("desc") {
-                Ok(())
-            } else {
-                Err(invalid())
-            }
-        }
+    let expected_len = match kind {
+        GattKind::Characteristic => 4,
+        GattKind::Descriptor => 5,
+    };
+    if segments.len() != expected_len
+        || !segments[1].starts_with("dev_")
+        || !segments[2].starts_with("service")
+        || !segments[3].starts_with("char")
+    {
+        return Err(invalid());
     }
+    if kind == GattKind::Descriptor && !segments[4].starts_with("desc") {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub async fn read_gatt(
@@ -921,12 +936,11 @@ pub async fn write_gatt(
         ));
     }
 
-    let mut options: HashMap<String, OwnedValue> = HashMap::new();
-    options.insert("type".into(), owned_str(write_type));
-
     let timed_out = || ApiError::gateway_timeout("Write timed out after 15 seconds");
     match kind {
         GattKind::Characteristic => {
+            let mut options: HashMap<String, OwnedValue> = HashMap::new();
+            options.insert("type".into(), owned_str(write_type));
             let proxy = char_proxy(&state.conn, path)
                 .await
                 .map_err(|e| zbus_error("Write failed", e))?;
@@ -940,7 +954,12 @@ pub async fn write_gatt(
             let proxy = desc_proxy(&state.conn, path)
                 .await
                 .map_err(|e| zbus_error("Write failed", e))?;
-            match timeout(Duration::from_secs(15), proxy.write_value(value, options)).await {
+            match timeout(
+                Duration::from_secs(15),
+                proxy.write_value(value, HashMap::new()),
+            )
+            .await
+            {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(e)) => Err(zbus_error("Write failed", e)),
                 Err(_) => Err(timed_out()),
@@ -1132,7 +1151,7 @@ fn update_device(state: &Store, path: &str, changed: &InterfaceMap, invalidated:
         d.apply_props(changed, invalidated, now);
         d
     } else {
-        match DeviceInfo::from_props(path, changed, now) {
+        match DeviceInfo::from_props(path, &InterfaceMap::new(), now) {
             Some(mut d) => {
                 d.apply_props(changed, invalidated, now);
                 d
@@ -1354,6 +1373,12 @@ mod tests {
             GattKind::Descriptor
         )
         .is_err());
+        assert!(validate_gatt_path(
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/service0010/char0011/char0012",
+            GattKind::Characteristic
+        )
+        .is_err());
+        assert!(validate_gatt_path("/org/bluez/hci0/desc1", GattKind::Descriptor).is_err());
     }
 
     // -----------------------------------------------------------------------
@@ -2842,6 +2867,7 @@ mod tests {
             "servicesResolved",
             "legacyPairing",
             "uuids",
+            "uuidNames",
             "manufacturerData",
             "serviceData",
             "class",
@@ -2851,7 +2877,9 @@ mod tests {
         ] {
             assert!(obj.contains_key(key), "missing key {key}");
         }
-        assert_eq!(obj.len(), 23, "no extra or snake_case keys");
+        assert_eq!(obj.len(), 24, "no extra or snake_case keys");
+        assert_eq!(device_json["uuidNames"][BATTERY_SERVICE], "Battery Service");
+        assert_eq!(device_json["uuidNames"][DEVICE_INFO_SERVICE], "Device Information");
         assert_eq!(
             device_json["manufacturerData"],
             serde_json::json!([

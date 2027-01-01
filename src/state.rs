@@ -190,6 +190,7 @@ mod tests {
             services_resolved: false,
             legacy_pairing: false,
             uuids: Vec::new(),
+            uuid_names: HashMap::new(),
             manufacturer_data: Vec::new(),
             service_data: Vec::new(),
             class: None,

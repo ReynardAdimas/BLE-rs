@@ -1,5 +1,6 @@
 import type { DeviceInfo } from "../api";
-import type { AppState } from "../state";
+import type { AppState, DeviceTabState } from "../state";
+import { makeBadge, makeSpinner } from "./dom";
 import { deviceName } from "./format";
 import { createGattTreeView, type GattTreeHandlers } from "./gattTree";
 import { createLogPanel, type LogPanelHandlers } from "./logPanel";
@@ -13,27 +14,6 @@ export interface DeviceDetailHandlers extends GattTreeHandlers, LogPanelHandlers
 export interface DeviceDetailView {
   element: HTMLElement;
   render(state: AppState, id: string): void;
-}
-
-function makeBadge(text: string, tone: "success" | "accent" | "warning" | "muted"): HTMLSpanElement {
-  const badge = document.createElement("span");
-  const tones = {
-    success: "border-success/30 bg-success/15 text-success",
-    accent: "border-accent/30 bg-accent/15 text-accent",
-    warning: "border-warning/30 bg-warning/15 text-warning",
-    muted: "border-white/10 bg-white/5 text-ink-secondary",
-  };
-  badge.className = `inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${tones[tone]}`;
-  badge.textContent = text;
-  return badge;
-}
-
-function makeSpinner(): HTMLSpanElement {
-  const spinner = document.createElement("span");
-  spinner.className =
-    "inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent";
-  spinner.setAttribute("aria-hidden", "true");
-  return spinner;
 }
 
 function makeActionButton(
@@ -219,7 +199,14 @@ function renderProperties(device: DeviceInfo): HTMLElement {
   card.append(heading, dl);
 
   if (device.uuids.length > 0) {
-    card.append(makeListBlock("UUIDs", device.uuids));
+    card.append(
+      makeListBlock(
+        "UUIDs",
+        device.uuids.map((uuid) =>
+          device.uuidNames?.[uuid] ? `${device.uuidNames[uuid]} · ${uuid}` : uuid,
+        ),
+      ),
+    );
   }
   if (device.manufacturerData.length > 0) {
     card.append(
@@ -252,11 +239,29 @@ export function createDeviceDetailView(handlers: DeviceDetailHandlers): DeviceDe
   const gattTree = createGattTreeView(handlers);
   const logPanel = createLogPanel(handlers);
   element.append(headerHost, propertiesHost, gattTree.element, logPanel.element);
+  let hasRendered = false;
+  let lastDevice: DeviceInfo | null = null;
+  let lastTab: DeviceTabState | undefined;
+  let lastDiscovering = false;
 
   return {
     element,
     render(state, id) {
-      const device = state.devices[id];
+      const device = state.devices[id] ?? null;
+      const tab = state.tabs[id];
+      const discovering = state.adapter?.discovering === true;
+      if (
+        hasRendered &&
+        device === lastDevice &&
+        tab === lastTab &&
+        discovering === lastDiscovering
+      ) {
+        return;
+      }
+      hasRendered = true;
+      lastDevice = device;
+      lastTab = tab;
+      lastDiscovering = discovering;
       gattTree.render(state, id);
       logPanel.render(state, id);
       if (!device) {

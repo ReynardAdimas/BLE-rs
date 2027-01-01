@@ -329,18 +329,24 @@ window.addEventListener("hashchange", applyCurrentRoute);
 render();
 
 async function boot(): Promise<void> {
-  try {
-    const snapshot = await getState();
-    store.dispatch(snapshot);
-  } catch (err) {
-    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
-  }
-
+  let sseHasState = false;
   openEventStream({
-    onEvent: (event) => store.dispatch(event),
+    onEvent: (event) => {
+      if (event.type === "state") sseHasState = true;
+      store.dispatch(event);
+    },
     onOpen: () => store.dispatch({ type: "sse_status", status: "connected" }),
     onError: () => store.dispatch({ type: "sse_status", status: "reconnecting" }),
   });
+
+  try {
+    const snapshot = await getState();
+    if (!sseHasState) store.dispatch(snapshot);
+  } catch (err) {
+    if (!sseHasState) {
+      store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+    }
+  }
 }
 
 void boot();

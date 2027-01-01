@@ -1,5 +1,6 @@
 import type { GattKind } from "../api";
 import { writePreview, type WriteMode } from "../hex";
+import { makeSpinner } from "./dom";
 
 export type GattWriteType = "request" | "command";
 
@@ -48,15 +49,6 @@ export function resolveWriteType(
   if (!canRequest && canCommand) return "command";
   if (canRequest && canCommand) return choice;
   return "request";
-}
-
-function makeSpinner(): HTMLSpanElement {
-  const spinner = document.createElement("span");
-  spinner.className =
-    "inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent";
-  spinner.setAttribute("aria-hidden", "true");
-  spinner.style.display = "none";
-  return spinner;
 }
 
 export function createWriteForm(handlers: WriteFormHandlers): WriteFormView {
@@ -191,6 +183,7 @@ export function createWriteForm(handlers: WriteFormHandlers): WriteFormView {
   submitButton.className =
     "inline-flex h-9 items-center justify-center gap-2 rounded-full bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40";
   const submitSpinner = makeSpinner();
+  submitSpinner.style.display = "none";
   const submitText = document.createElement("span");
   submitText.textContent = "Write";
   submitButton.append(submitSpinner, submitText);

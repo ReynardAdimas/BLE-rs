@@ -1,5 +1,6 @@
 import type { DeviceInfo } from "../api";
 import type { AppState } from "../state";
+import { makeBadge } from "./dom";
 import { deviceName, filterDevices, rssiBars, sortDevices } from "./format";
 
 export interface DevicesHandlers {
@@ -9,18 +10,6 @@ export interface DevicesHandlers {
 export interface DevicesView {
   element: HTMLElement;
   render(state: AppState): void;
-}
-
-function makeBadge(text: string, tone: "success" | "accent" | "warning"): HTMLSpanElement {
-  const badge = document.createElement("span");
-  const tones = {
-    success: "border-success/30 bg-success/15 text-success",
-    accent: "border-accent/30 bg-accent/15 text-accent",
-    warning: "border-warning/30 bg-warning/15 text-warning",
-  };
-  badge.className = `inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${tones[tone]}`;
-  badge.textContent = text;
-  return badge;
 }
 
 function makeSignalBars(rssi: number): HTMLDivElement {

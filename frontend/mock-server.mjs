@@ -58,6 +58,7 @@ function makeDevice(address, overrides = {}) {
     servicesResolved: false,
     legacyPairing: false,
     uuids: [],
+    uuidNames: {},
     manufacturerData: [],
     serviceData: [],
     class: null,

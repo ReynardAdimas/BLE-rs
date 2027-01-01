@@ -322,6 +322,23 @@ async fn handle_call(server: &Connection, shared: &Arc<Mutex<MockState>>, msg: &
                 .await;
                 return;
             };
+            let error = {
+                let state = shared.lock().unwrap();
+                match state.object_props(&path, &iface) {
+                    None => Some((
+                        "org.freedesktop.DBus.Error.UnknownObject",
+                        "Unknown object or interface",
+                    )),
+                    Some(props) if !props.contains_key(&prop) => {
+                        Some(("org.freedesktop.DBus.Error.UnknownProperty", "Unknown property"))
+                    }
+                    Some(_) => None,
+                }
+            };
+            if let Some((name, detail)) = error {
+                reply_error(server, msg, name, detail).await;
+                return;
+            }
             let updated = update_object_property(
                 &mut shared.lock().unwrap(),
                 &path,
@@ -493,6 +510,16 @@ async fn handle_call(server: &Connection, shared: &Arc<Mutex<MockState>>, msg: &
                 .await;
                 return;
             };
+            if interface == "org.bluez.GattDescriptor1" && !options.is_empty() {
+                reply_error(
+                    server,
+                    msg,
+                    "org.bluez.Error.InvalidArguments",
+                    "Unsupported descriptor write options",
+                )
+                .await;
+                return;
+            }
             let write_type = options
                 .get("type")
                 .and_then(|v| String::try_from(v.clone()).ok());

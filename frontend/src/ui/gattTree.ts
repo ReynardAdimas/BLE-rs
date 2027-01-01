@@ -5,6 +5,7 @@ import type {
   ServiceInfo,
 } from "../api";
 import type { AppState, DeviceTabState } from "../state";
+import { makeBadge, makeSpinner } from "./dom";
 import { hexToAscii } from "./format";
 import {
   createWriteForm,
@@ -38,15 +39,6 @@ function hasFlag(flags: string[], ...names: string[]): boolean {
 
 function handleLabel(handle: number | null): string | null {
   return handle === null ? null : `0x${handle.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
-function makeSpinner(small = false): HTMLSpanElement {
-  const spinner = document.createElement("span");
-  spinner.className = `inline-block shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent ${
-    small ? "h-3 w-3" : "h-3.5 w-3.5"
-  }`;
-  spinner.setAttribute("aria-hidden", "true");
-  return spinner;
 }
 
 function makeSmallButton(
@@ -136,17 +128,6 @@ function appendMeta(
   }
 
   if (meta.childElementCount > 0) container.append(meta);
-}
-
-function makeBadge(text: string, tone: "accent" | "muted"): HTMLSpanElement {
-  const badge = document.createElement("span");
-  badge.className = `inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-    tone === "accent"
-      ? "border-accent/30 bg-accent/15 text-accent"
-      : "border-white/10 bg-white/5 text-ink-secondary"
-  }`;
-  badge.textContent = text;
-  return badge;
 }
 
 function makeNotifyToggle(
@@ -396,7 +377,7 @@ export function createGattTreeView(handlers: GattTreeHandlers): GattTreeView {
     chevron.textContent = isOpen ? "▾" : "▸";
 
     toggle.append(chevron, makeIdentity(service.name, service.uuid));
-    if (service.primary) toggle.append(makeBadge("Primary", "accent"));
+    if (service.primary) toggle.append(makeBadge("Primary", "accent", "text-[10px]"));
     header.append(toggle);
 
     const handleText = handleLabel(service.handle);

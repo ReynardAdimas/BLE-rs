@@ -34,6 +34,7 @@ Environment variables:
 | Variable            | Default          | Description                       |
 | ------------------- | ---------------- | --------------------------------- |
 | `WEBBLE_ADDR`       | `127.0.0.1:3000` | Address to listen on              |
+| `WEBBLE_ALLOW_REMOTE` | unset          | Set to `1` to allow binding beyond loopback (unauthenticated) |
 | `WEBBLE_STATIC_DIR` | `frontend/dist`  | Directory with the built frontend |
 
 Without a frontend build, the server still runs and the JSON API is available
