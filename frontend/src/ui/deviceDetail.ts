@@ -1,8 +1,9 @@
 import type { DeviceInfo } from "../api";
 import type { AppState } from "../state";
 import { deviceName } from "./format";
+import { createGattTreeView, type GattTreeHandlers } from "./gattTree";
 
-export interface DeviceDetailHandlers {
+export interface DeviceDetailHandlers extends GattTreeHandlers {
   onConnect(id: string): void;
   onDisconnect(id: string): void;
   onPair(id: string): void;
@@ -245,6 +246,7 @@ function renderProperties(device: DeviceInfo): HTMLElement {
 export function createDeviceDetailView(handlers: DeviceDetailHandlers): DeviceDetailView {
   const element = document.createElement("div");
   element.className = "mx-auto flex w-full max-w-4xl flex-col gap-4";
+  const gattTree = createGattTreeView(handlers);
 
   return {
     element,
@@ -258,9 +260,11 @@ export function createDeviceDetailView(handlers: DeviceDetailHandlers): DeviceDe
         element.replaceChildren(message);
         return;
       }
+      gattTree.render(state, id);
       element.replaceChildren(
         renderHeader(device, state, id, handlers),
         renderProperties(device),
+        gattTree.element,
       );
     },
   };

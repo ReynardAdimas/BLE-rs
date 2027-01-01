@@ -2,11 +2,14 @@ import {
   connectDevice,
   disconnectDevice,
   getState,
+  notifyGatt,
   openEventStream,
   pairDevice,
+  readGatt,
   setPower,
   startScan,
   stopScan,
+  type GattKind,
 } from "./api";
 import { createStore } from "./state";
 import { createDeviceDetailView, type DeviceDetailView } from "./ui/deviceDetail";
@@ -120,6 +123,42 @@ async function runDeviceAction(id: string, action: DeviceAction): Promise<void> 
   }
 }
 
+async function runRead(id: string, path: string, kind: GattKind): Promise<void> {
+  const tab = store.getState().tabs[id];
+  if (!tab) return;
+  const key = `read:${path}`;
+  if (tab.actionBusy[key]) return;
+  store.dispatch({ type: "action_busy", id, action: key, busy: true });
+  try {
+    const result = await readGatt(path, kind);
+    store.dispatch({
+      type: "gatt_read_result",
+      id,
+      path,
+      valueHex: result.valueHex,
+      timestamp: result.timestamp,
+    });
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+  } finally {
+    store.dispatch({ type: "action_busy", id, action: key, busy: false });
+  }
+}
+
+async function runNotify(id: string, path: string, enable: boolean): Promise<void> {
+  const tab = store.getState().tabs[id];
+  if (!tab || tab.notifyBusy[path]) return;
+  store.dispatch({ type: "notify_busy", id, path, busy: true });
+  try {
+    // The response's `notifying` is ignored: status comes from the tree + gatt_props SSE.
+    await notifyGatt(path, enable);
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+  } finally {
+    store.dispatch({ type: "notify_busy", id, path, busy: false });
+  }
+}
+
 function renderToast(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
   const toast = state.toast;
@@ -171,6 +210,10 @@ function renderContent(state: ReturnType<typeof store.getState>): void {
       onConnect: (deviceId) => void runDeviceAction(deviceId, "connect"),
       onDisconnect: (deviceId) => void runDeviceAction(deviceId, "disconnect"),
       onPair: (deviceId) => void runDeviceAction(deviceId, "pair"),
+      onRefresh: (deviceId) => store.dispatch({ type: "gatt_refresh_request", id: deviceId }),
+      onRead: (deviceId, path, kind) => void runRead(deviceId, path, kind),
+      onNotify: (deviceId, path, enable) => void runNotify(deviceId, path, enable),
+      onWrite: (deviceId, path) => store.dispatch({ type: "select_path", id: deviceId, path }),
     });
     detailViews.set(id, view);
   }

@@ -428,6 +428,17 @@ describe("per-device GATT state", () => {
     expect(s.activeTab).toBe("hci0:A");
   });
 
+  it("clears open trees when the adapter powers off but keeps tabs and logs", () => {
+    let s = openedTab(true, tree({ notifying: true }));
+    s = reduce(s, { type: "gatt_value", deviceId: "hci0:A", path: CHAR_PATH, value: "11", timestamp: 1 });
+    s = reduce(s, { type: "adapter", adapter: adapter({ powered: false }) });
+    const tab = s.tabs["hci0:A"];
+    expect(tab.services).toEqual([]);
+    expect(tab.loading).toBe(false);
+    expect(tab.log).toHaveLength(1);
+    expect(s.adapter?.powered).toBe(false);
+  });
+
   it("clears the tree on resync disconnect and queues refresh on reconnect", () => {
     let s = openedTab(true, tree({ notifying: true }));
     s = reduce(s, { type: "gatt_value", deviceId: "hci0:A", path: CHAR_PATH, value: "11", timestamp: 1 });

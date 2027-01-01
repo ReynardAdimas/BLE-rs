@@ -292,8 +292,15 @@ function reduceServerEvent(state: AppState, event: ServerEvent): AppState {
         hasSnapshot: true,
       };
     }
-    case "adapter":
-      return { ...state, adapter: event.adapter };
+    case "adapter": {
+      let next: AppState = { ...state, adapter: event.adapter };
+      if (!event.adapter || !event.adapter.powered) {
+        for (const id of Object.keys(next.tabs)) {
+          next = updateTab(next, id, clearTreeTab);
+        }
+      }
+      return next;
+    }
     case "device": {
       const oldDevice = state.devices[event.device.id];
       let next: AppState = {
