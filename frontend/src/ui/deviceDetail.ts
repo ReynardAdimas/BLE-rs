@@ -2,8 +2,9 @@ import type { DeviceInfo } from "../api";
 import type { AppState } from "../state";
 import { deviceName } from "./format";
 import { createGattTreeView, type GattTreeHandlers } from "./gattTree";
+import { createLogPanel, type LogPanelHandlers } from "./logPanel";
 
-export interface DeviceDetailHandlers extends GattTreeHandlers {
+export interface DeviceDetailHandlers extends GattTreeHandlers, LogPanelHandlers {
   onConnect(id: string): void;
   onDisconnect(id: string): void;
   onPair(id: string): void;
@@ -249,13 +250,15 @@ export function createDeviceDetailView(handlers: DeviceDetailHandlers): DeviceDe
   const headerHost = document.createElement("div");
   const propertiesHost = document.createElement("div");
   const gattTree = createGattTreeView(handlers);
-  element.append(headerHost, propertiesHost, gattTree.element);
+  const logPanel = createLogPanel(handlers);
+  element.append(headerHost, propertiesHost, gattTree.element, logPanel.element);
 
   return {
     element,
     render(state, id) {
       const device = state.devices[id];
       gattTree.render(state, id);
+      logPanel.render(state, id);
       if (!device) {
         const message = document.createElement("div");
         message.className =

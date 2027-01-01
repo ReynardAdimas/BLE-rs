@@ -243,6 +243,7 @@ function renderContent(state: ReturnType<typeof store.getState>): void {
         store.dispatch({ type: "select_path", id: deviceId, path: null }),
       onWriteSubmit: (deviceId, path, kind, valueHex, writeType) =>
         runWrite(deviceId, path, kind, valueHex, writeType),
+      onClearLog: (deviceId) => store.dispatch({ type: "log_clear", id: deviceId }),
     });
     detailViews.set(id, view);
   }
