@@ -66,8 +66,8 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 ## M1 plan checklist (`plan.md`)
 
 - [x] 1. Scaffold frontend & tooling
-- [ ] 2. Utilitas murni: konversi write & helper tampilan + Vitest
-- [ ] 3. Klien API & transport SSE
+- [x] 2. Utilitas murni: konversi write & helper tampilan + Vitest
+- [x] 3. Klien API & transport SSE
 - [ ] 4. State global + reducer SSE + tests
 - [ ] 5. State per-device: GATT tree, log, notify, coalescing + tests
 - [ ] 6. Orkestrasi boot, SSE reconnect, dan routing hash
