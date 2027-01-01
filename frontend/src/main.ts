@@ -1,7 +1,16 @@
-import { getState, openEventStream, setPower, startScan, stopScan } from "./api";
+import {
+  connectDevice,
+  disconnectDevice,
+  getState,
+  openEventStream,
+  pairDevice,
+  setPower,
+  startScan,
+  stopScan,
+} from "./api";
 import { createStore } from "./state";
+import { createDeviceDetailView, type DeviceDetailView } from "./ui/deviceDetail";
 import { createDevicesView } from "./ui/devices";
-import { deviceName } from "./ui/format";
 import { createLayout, renderSidebar, type Layout } from "./ui/layout";
 import { applyRoute, DEVICES_HASH, formatRoute, parseRoute, type Route } from "./ui/router";
 import { renderToolbar } from "./ui/toolbar";
@@ -13,6 +22,7 @@ const layout: Layout | null = app ? createLayout(app) : null;
 const devicesView = createDevicesView({
   onOpenDevice: (id) => navigate(formatRoute({ kind: "device", id })),
 });
+const detailViews = new Map<string, DeviceDetailView>();
 
 let applyingRoute = false;
 let lastHasSnapshot = store.getState().hasSnapshot;
@@ -91,6 +101,25 @@ async function runScanToggle(): Promise<void> {
   }
 }
 
+type DeviceAction = "connect" | "disconnect" | "pair";
+
+async function runDeviceAction(id: string, action: DeviceAction): Promise<void> {
+  const tab = store.getState().tabs[id];
+  if (!tab) return;
+  const busy = tab.actionBusy;
+  if (busy.connect || busy.disconnect || busy.pair) return;
+  store.dispatch({ type: "action_busy", id, action, busy: true });
+  try {
+    if (action === "connect") await connectDevice(id);
+    else if (action === "disconnect") await disconnectDevice(id);
+    else await pairDevice(id);
+  } catch (err) {
+    store.dispatch({ type: "toast", kind: "error", message: errorMessage(err) });
+  } finally {
+    store.dispatch({ type: "action_busy", id, action, busy: false });
+  }
+}
+
 function renderToast(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
   const toast = state.toast;
@@ -123,6 +152,10 @@ function renderToast(state: ReturnType<typeof store.getState>): void {
 
 function renderContent(state: ReturnType<typeof store.getState>): void {
   if (!layout) return;
+  for (const id of detailViews.keys()) {
+    if (!(id in state.tabs)) detailViews.delete(id);
+  }
+
   if (state.activeTab === null) {
     if (layout.content.firstElementChild !== devicesView.element) {
       layout.content.replaceChildren(devicesView.element);
@@ -131,24 +164,20 @@ function renderContent(state: ReturnType<typeof store.getState>): void {
     return;
   }
 
-  const card = document.createElement("section");
-  card.className = "mx-auto max-w-3xl rounded-xl border border-white/10 bg-card p-5 shadow-sm";
-
-  const heading = document.createElement("h1");
-  heading.className = "truncate text-lg font-semibold tracking-tight";
-  const sub = document.createElement("p");
-  sub.className = "mt-1 text-sm text-ink-secondary";
-
-  const device = state.devices[state.activeTab];
-  const name = device ? deviceName(device) : state.activeTab;
-  heading.textContent = name;
-  heading.title = name;
-  sub.textContent = device
-    ? `${device.address}${device.connected ? " · Connected" : ""}`
-    : "Device no longer available";
-
-  card.append(heading, sub);
-  layout.content.replaceChildren(card);
+  const id = state.activeTab;
+  let view = detailViews.get(id);
+  if (!view) {
+    view = createDeviceDetailView({
+      onConnect: (deviceId) => void runDeviceAction(deviceId, "connect"),
+      onDisconnect: (deviceId) => void runDeviceAction(deviceId, "disconnect"),
+      onPair: (deviceId) => void runDeviceAction(deviceId, "pair"),
+    });
+    detailViews.set(id, view);
+  }
+  view.render(state, id);
+  if (layout.content.firstElementChild !== view.element) {
+    layout.content.replaceChildren(view.element);
+  }
 }
 
 function render(): void {

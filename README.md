@@ -73,8 +73,8 @@ Device ids look like `hci0:AA:BB:CC:DD:EE:FF`.
 - [x] 6. Orkestrasi boot, SSE reconnect, dan routing hash
 - [x] 7. Shell UI: tema macOS dark, sidebar tab, layout responsif
 - [x] 8. Toolbar global
-- [ ] 9. Device list
-- [ ] 10. Detail device: header + properties + connect/disconnect/pair
+- [x] 9. Device list
+- [x] 10. Detail device: header + properties + connect/disconnect/pair
 - [ ] 11. GATT tree: tampilan, refresh, read, notify
 - [ ] 12. Write panel 3 mode
 - [ ] 13. Log per device
