@@ -1155,20 +1155,24 @@ fn handle_properties_changed(
 }
 
 fn update_adapter(state: &Store, path: &str, changed: &InterfaceMap, invalidated: &[String]) {
-    let mut snap = state.write_snapshot();
-    let Some(existing) = snap.adapter.clone().filter(|a| a.path == path) else {
-        return;
+    let (is_active, adapter) = {
+        let mut snap = state.write_snapshot();
+        let Some(known) = snap.adapters.iter_mut().find(|a| a.path == path) else {
+            return;
+        };
+        known.apply_props(changed, invalidated);
+        let adapter = known.clone();
+        let is_active = snap.adapter.as_ref().is_some_and(|a| a.path == path);
+        if is_active {
+            snap.adapter = Some(adapter.clone());
+        }
+        (is_active, adapter)
     };
-    let mut adapter = existing;
-    adapter.apply_props(changed, invalidated);
-    if let Some(known) = snap.adapters.iter_mut().find(|a| a.path == path) {
-        *known = adapter.clone();
+    if is_active {
+        state.publish(ServerEvent::Adapter {
+            adapter: Some(adapter),
+        });
     }
-    snap.adapter = Some(adapter.clone());
-    drop(snap);
-    state.publish(ServerEvent::Adapter {
-        adapter: Some(adapter),
-    });
 }
 
 fn update_device(state: &Store, path: &str, changed: &InterfaceMap, invalidated: &[String]) {
@@ -1302,28 +1306,31 @@ fn handle_interfaces_removed(state: &Store, path: &str, interfaces: &[String]) {
     }
 
     if interfaces.iter().any(|i| i == "org.bluez.Adapter1") {
-        let removed = {
+        let outcome = {
             let mut snap = state.write_snapshot();
+            let previous = snap.adapter.clone();
             snap.adapters.retain(|a| a.path != path);
-            if snap.adapter.as_ref().map(|a| a.path == path).unwrap_or(false) {
-                snap.adapter = None;
-                let adapter_id = path.rsplit('/').next().unwrap_or("").to_string();
-                let ids: Vec<String> = snap
-                    .devices
-                    .values()
-                    .filter(|d| d.adapter == adapter_id)
-                    .map(|d| d.id.clone())
-                    .collect();
-                for id in &ids {
-                    snap.devices.remove(id);
+            match previous.filter(|a| a.path == path) {
+                Some(removed_adapter) => {
+                    let next = select_adapter(&snap.adapters, None);
+                    snap.adapter = next.clone();
+                    let mut ids: Vec<String> = snap
+                        .devices
+                        .values()
+                        .filter(|d| d.adapter == removed_adapter.id)
+                        .map(|d| d.id.clone())
+                        .collect();
+                    ids.sort();
+                    for id in &ids {
+                        snap.devices.remove(id);
+                    }
+                    Some((next, ids))
                 }
-                Some(ids)
-            } else {
-                None
+                None => None,
             }
         };
-        if let Some(removed) = removed {
-            state.publish(ServerEvent::Adapter { adapter: None });
+        if let Some((adapter, removed)) = outcome {
+            state.publish(ServerEvent::Adapter { adapter });
             for id in removed {
                 state.publish(ServerEvent::DeviceRemoved { id });
             }
@@ -2868,6 +2875,184 @@ mod tests {
             .map(|a| a.id.clone())
             .collect();
         assert_eq!(ids, ["hci0", "hci2"]);
+    }
+
+    fn seeded_multi_adapter_store() -> Store {
+        let store = Store::new();
+        {
+            let mut snap = store.write_snapshot();
+            let mut adapters = vec![
+                adapter_at("/org/bluez/hci10"),
+                adapter_at("/org/bluez/hci0"),
+                adapter_at("/org/bluez/hci2"),
+            ];
+            sort_adapters(&mut adapters);
+            snap.adapters = adapters;
+            snap.adapter = Some(adapter_at("/org/bluez/hci0"));
+            snap.devices.insert(
+                DEVICE_ID.to_string(),
+                DeviceInfo::from_props(DEVICE_PATH, &InterfaceMap::new(), 100).unwrap(),
+            );
+            snap.devices.insert(
+                OTHER_DEVICE_ID.to_string(),
+                DeviceInfo::from_props(OTHER_DEVICE_PATH, &InterfaceMap::new(), 100).unwrap(),
+            );
+        }
+        store
+    }
+
+    #[test]
+    fn interfaces_removed_active_adapter_fails_over_to_lowest_remaining() {
+        let store = seeded_multi_adapter_store();
+        let mut rx = store.subscribe();
+
+        handle_signal(
+            &store,
+            &interfaces_removed(ADAPTER_PATH, &["org.bluez.Adapter1"]),
+        );
+
+        let events = drain(&mut rx);
+        assert!(matches!(
+            &events[0],
+            ServerEvent::Adapter { adapter: Some(a) } if a.id == "hci2"
+        ));
+        let removed: Vec<&str> = events[1..]
+            .iter()
+            .map(|event| match event {
+                ServerEvent::DeviceRemoved { id } => id.as_str(),
+                other => panic!("expected DeviceRemoved, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(removed, [OTHER_DEVICE_ID, DEVICE_ID]);
+
+        let snap = store.read_snapshot();
+        assert_eq!(snap.adapter.as_ref().unwrap().id, "hci2");
+        let ids: Vec<&str> = snap.adapters.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["hci2", "hci10"]);
+        assert!(snap.devices.is_empty());
+    }
+
+    #[test]
+    fn interfaces_removed_last_active_adapter_sets_adapter_none() {
+        let store = seeded_store();
+        let mut rx = store.subscribe();
+
+        handle_signal(
+            &store,
+            &interfaces_removed(ADAPTER_PATH, &["org.bluez.Adapter1"]),
+        );
+
+        let events = drain(&mut rx);
+        assert!(matches!(
+            &events[..],
+            [ServerEvent::Adapter { adapter: None }, ServerEvent::DeviceRemoved { id }]
+                if id == DEVICE_ID
+        ));
+        {
+            let snap = store.read_snapshot();
+            assert!(snap.adapter.is_none());
+            assert!(snap.adapters.is_empty());
+            assert!(snap.devices.is_empty());
+        }
+
+        // Other adapters can still come and go without an active one.
+        handle_signal(
+            &store,
+            &interfaces_removed("/org/bluez/hci9", &["org.bluez.Adapter1"]),
+        );
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn interfaces_removed_non_active_adapter_keeps_active_snapshot() {
+        let store = seeded_multi_adapter_store();
+        let mut rx = store.subscribe();
+
+        handle_signal(
+            &store,
+            &interfaces_removed("/org/bluez/hci2", &["org.bluez.Adapter1"]),
+        );
+
+        assert!(drain(&mut rx).is_empty());
+        let snap = store.read_snapshot();
+        assert_eq!(snap.adapter.as_ref().unwrap().id, "hci0");
+        let ids: Vec<&str> = snap.adapters.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["hci0", "hci10"]);
+        assert_eq!(snap.devices.len(), 2);
+    }
+
+    #[test]
+    fn adapter_properties_changed_updates_inactive_adapter_registry_without_publishing() {
+        let store = seeded_multi_adapter_store();
+        let mut rx = store.subscribe();
+
+        handle_signal(
+            &store,
+            &properties_changed(
+                "/org/bluez/hci2",
+                "org.bluez.Adapter1",
+                props([("Powered", OwnedValue::from(false))]),
+                &[],
+            ),
+        );
+
+        assert!(drain(&mut rx).is_empty());
+        let snap = store.read_snapshot();
+        assert_eq!(snap.adapter.as_ref().unwrap().id, "hci0");
+        assert!(snap.adapter.as_ref().unwrap().powered);
+        let hci2 = snap.adapters.iter().find(|a| a.id == "hci2").unwrap();
+        assert!(!hci2.powered);
+    }
+
+    #[tokio::test]
+    async fn adapter_operations_use_new_adapter_after_failover() {
+        let (mock, conn) = crate::mock_bluez::MockBluez::start().await;
+        mock.insert_object(
+            "/org/bluez/hci0",
+            "org.bluez.Adapter1",
+            mock_adapter_props(true),
+        );
+        mock.insert_object(
+            "/org/bluez/hci1",
+            "org.bluez.Adapter1",
+            mock_adapter_props(true),
+        );
+        let state = AppState::new(conn);
+        {
+            let mut snap = state.write_snapshot();
+            let mut adapters = vec![
+                adapter_at("/org/bluez/hci0"),
+                adapter_at("/org/bluez/hci1"),
+            ];
+            sort_adapters(&mut adapters);
+            snap.adapters = adapters;
+            snap.adapter = Some(adapter_at("/org/bluez/hci0"));
+            snap.devices.insert(
+                DEVICE_ID.to_string(),
+                DeviceInfo::from_props(DEVICE_PATH, &InterfaceMap::new(), 100).unwrap(),
+            );
+        }
+
+        handle_signal(
+            &state,
+            &interfaces_removed("/org/bluez/hci0", &["org.bluez.Adapter1"]),
+        );
+        assert_eq!(state.adapter().unwrap().id, "hci1");
+        assert!(state.device(DEVICE_ID).is_none());
+        assert!(
+            mock.calls().is_empty(),
+            "failover must not start scanning or touch the old adapter"
+        );
+
+        start_scan(&state).await.unwrap();
+        stop_scan(&state).await.unwrap();
+        set_power(&state, false).await.unwrap();
+
+        let calls = mock.calls();
+        assert!(calls.iter().any(|c| c.member == "StartDiscovery"));
+        assert!(calls.iter().any(|c| c.member == "StopDiscovery"));
+        assert!(calls.iter().any(|c| c.member == "Set"));
+        assert!(calls.iter().all(|c| c.path == "/org/bluez/hci1"));
     }
 
     #[test]
