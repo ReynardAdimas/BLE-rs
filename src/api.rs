@@ -253,28 +253,102 @@ mod tests {
     use tower::ServiceExt;
 
     const DEVICE_ID: &str = "hci0:AA:BB:CC:DD:EE:FF";
+    const DEVICE_PATH: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
     const CHAR_PATH: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/service0010/char0011";
     const DESC_PATH: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/service0010/char0011/desc0012";
 
     async fn test_state() -> AppState {
-        // An in-process p2p connection gives AppState a real zbus::Connection without a bus.
-        let guid = zbus::Guid::generate();
-        let (client_socket, server_socket) = zbus::connection::socket::Channel::pair();
-        let client = zbus::connection::Builder::authenticated_socket(client_socket, guid.clone())
-            .p2p()
-            .build()
-            .await
-            .unwrap();
-        let server = zbus::connection::Builder::authenticated_socket(server_socket, guid)
-            .p2p()
-            .build()
-            .await
-            .unwrap();
-        tokio::spawn(async move {
-            let _server = server;
-            std::future::pending::<()>().await;
-        });
+        let (_mock, client) = crate::mock_bluez::MockBluez::start().await;
         AppState::new(client)
+    }
+
+    async fn test_env() -> (AppState, crate::mock_bluez::MockBluez) {
+        let (mock, client) = crate::mock_bluez::MockBluez::start().await;
+        (AppState::new(client), mock)
+    }
+
+    fn v_str(value: &str) -> zbus::OwnedVariant {
+        zbus::OwnedVariant::try_from(zbus::Variant::from(value.to_string())).unwrap()
+    }
+
+    fn v_bytes(bytes: &[u8]) -> zbus::OwnedVariant {
+        zbus::OwnedVariant::try_from(zbus::Variant::from(bytes.to_vec())).unwrap()
+    }
+
+    fn v_strings(values: &[&str]) -> zbus::OwnedVariant {
+        zbus::OwnedVariant::try_from(zbus::Variant::from(
+            values.iter().map(|s| s.to_string()).collect::<Vec<String>>(),
+        ))
+        .unwrap()
+    }
+
+    fn v_path(path: &str) -> zbus::OwnedVariant {
+        zbus::OwnedVariant::try_from(zbus::Variant::from(
+            zbus::ObjectPath::try_from(path).unwrap(),
+        ))
+        .unwrap()
+    }
+
+    fn mock_map<const N: usize>(
+        entries: [(&str, zbus::OwnedVariant); N],
+    ) -> crate::mock_bluez::InterfaceMap {
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect()
+    }
+
+    fn seed_mock_adapter(mock: &crate::mock_bluez::MockBluez) {
+        mock.insert_object(
+            "/org/bluez/hci0",
+            "org.bluez.Adapter1",
+            mock_map([
+                ("Powered", zbus::OwnedVariant::from(true)),
+                ("Discovering", zbus::OwnedVariant::from(false)),
+            ]),
+        );
+    }
+
+    fn seed_mock_gatt(mock: &crate::mock_bluez::MockBluez) {
+        let service = format!("{DEVICE_PATH}/service0010");
+        let battery_service = "0000180f-0000-1000-8000-00805f9b34fb";
+        let battery_level = "00002a19-0000-1000-8000-00805f9b34fb";
+        let ccc = "00002902-0000-1000-8000-00805f9b34fb";
+
+        mock.insert_object(
+            &service,
+            "org.bluez.GattService1",
+            mock_map([
+                ("UUID", v_str(battery_service)),
+                ("Device", v_path(DEVICE_PATH)),
+                ("Primary", zbus::OwnedVariant::from(true)),
+                ("Handle", zbus::OwnedVariant::from(0x0010u16)),
+            ]),
+        );
+        mock.insert_object(
+            CHAR_PATH,
+            "org.bluez.GattCharacteristic1",
+            mock_map([
+                ("UUID", v_str(battery_level)),
+                ("Service", v_path(&service)),
+                ("Flags", v_strings(&["read", "write", "notify"])),
+                ("Handle", zbus::OwnedVariant::from(0x0011u16)),
+                ("Value", v_bytes(&[0x64])),
+                ("Notifying", zbus::OwnedVariant::from(false)),
+                ("WriteType", v_str("request")),
+            ]),
+        );
+        mock.insert_object(
+            DESC_PATH,
+            "org.bluez.GattDescriptor1",
+            mock_map([
+                ("UUID", v_str(ccc)),
+                ("Characteristic", v_path(CHAR_PATH)),
+                ("Flags", v_strings(&["read", "write"])),
+                ("Handle", zbus::OwnedVariant::from(0x0012u16)),
+                ("Value", v_bytes(&[0x01, 0x00])),
+            ]),
+        );
     }
 
     fn adapter() -> bluez::AdapterInfo {
@@ -638,4 +712,256 @@ mod tests {
         let end = timeout(Duration::from_secs(1), stream.next()).await.unwrap();
         assert!(end.is_none(), "SSE stream must end after shutdown");
     }
+
+    #[tokio::test]
+    async fn adapter_scan_and_power_routes_work_against_mock_bluez() {
+        let (state, mock) = test_env().await;
+        state.write_snapshot().adapter = Some(adapter());
+        seed_mock_adapter(&mock);
+        let app = app(state);
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/adapter/power",
+            Some(json!({ "powered": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true, "powered": false }));
+        assert!(!bool::try_from(
+            mock.property("/org/bluez/hci0", "org.bluez.Adapter1", "Powered")
+                .unwrap()
+        )
+        .unwrap());
+
+        // Scanning a powered-off adapter maps BlueZ's NotReady to a conflict.
+        let (status, body) = send(&app, "POST", "/api/scan/start", None).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            body["error"],
+            "Bluetooth adapter is not ready (Resource Not Ready)"
+        );
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/adapter/power",
+            Some(json!({ "powered": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true, "powered": true }));
+
+        // Start twice: the second call hits BlueZ's InProgress, which the API treats as success.
+        for _ in 0..2 {
+            let (status, body) = send(&app, "POST", "/api/scan/start", None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, json!({ "ok": true }));
+        }
+        assert!(bool::try_from(
+            mock.property("/org/bluez/hci0", "org.bluez.Adapter1", "Discovering")
+                .unwrap()
+        )
+        .unwrap());
+        let filter = mock.last_discovery_filter().unwrap();
+        assert_eq!(
+            String::try_from(filter["Transport"].clone()).unwrap(),
+            "le"
+        );
+        assert!(bool::try_from(filter["DuplicateData"].clone()).unwrap());
+
+        // Stop twice: the second call hits "No discovery started", also treated as success.
+        for _ in 0..2 {
+            let (status, body) = send(&app, "POST", "/api/scan/stop", None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, json!({ "ok": true }));
+        }
+        assert!(!bool::try_from(
+            mock.property("/org/bluez/hci0", "org.bluez.Adapter1", "Discovering")
+                .unwrap()
+        )
+        .unwrap());
+    }
+
+    #[tokio::test]
+    async fn device_routes_connect_disconnect_and_pair_with_mock_bluez() {
+        let (state, mock) = test_env().await;
+        state
+            .write_snapshot()
+            .devices
+            .insert(DEVICE_ID.to_string(), device(DEVICE_ID, false));
+        mock.insert_object(
+            DEVICE_PATH,
+            "org.bluez.Device1",
+            mock_map([
+                ("Connected", zbus::OwnedVariant::from(false)),
+                ("Paired", zbus::OwnedVariant::from(false)),
+                ("Bonded", zbus::OwnedVariant::from(false)),
+            ]),
+        );
+        let app = app(state);
+
+        for action in ["connect", "connect"] {
+            let (status, body) =
+                send(&app, "POST", &format!("/api/devices/{DEVICE_ID}/{action}"), None).await;
+            assert_eq!(status, StatusCode::OK, "{action}");
+            assert_eq!(body, json!({ "ok": true }));
+        }
+        assert!(bool::try_from(
+            mock.property(DEVICE_PATH, "org.bluez.Device1", "Connected")
+                .unwrap()
+        )
+        .unwrap());
+
+        for action in ["disconnect", "disconnect"] {
+            let (status, body) =
+                send(&app, "POST", &format!("/api/devices/{DEVICE_ID}/{action}"), None).await;
+            assert_eq!(status, StatusCode::OK, "{action}");
+            assert_eq!(body, json!({ "ok": true }));
+        }
+        assert!(!bool::try_from(
+            mock.property(DEVICE_PATH, "org.bluez.Device1", "Connected")
+                .unwrap()
+        )
+        .unwrap());
+
+        for action in ["pair", "pair"] {
+            let (status, body) =
+                send(&app, "POST", &format!("/api/devices/{DEVICE_ID}/{action}"), None).await;
+            assert_eq!(status, StatusCode::OK, "{action}");
+            assert_eq!(body, json!({ "ok": true }));
+        }
+        assert!(bool::try_from(
+            mock.property(DEVICE_PATH, "org.bluez.Device1", "Paired")
+                .unwrap()
+        )
+        .unwrap());
+
+        mock.fail_next("Pair", "org.bluez.Error.NotPermitted", "");
+        let (status, body) =
+            send(&app, "POST", &format!("/api/devices/{DEVICE_ID}/pair"), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "Operation not permitted");
+    }
+
+    #[tokio::test]
+    async fn gatt_routes_round_trip_with_mock_bluez() {
+        let (state, mock) = test_env().await;
+        state
+            .write_snapshot()
+            .devices
+            .insert(DEVICE_ID.to_string(), device(DEVICE_ID, true));
+        seed_mock_gatt(&mock);
+        let app = app(state);
+
+        let (status, body) = send(
+            &app,
+            "GET",
+            &format!("/api/devices/{DEVICE_ID}/gatt"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let services = body["services"].as_array().unwrap();
+        assert_eq!(services.len(), 1);
+        assert_eq!(services[0]["name"], "Battery Service");
+        assert_eq!(services[0]["characteristics"][0]["valueHex"], "64");
+        assert_eq!(
+            services[0]["characteristics"][0]["descriptors"][0]["valueHex"],
+            "0100"
+        );
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/gatt/read",
+            Some(json!({ "path": CHAR_PATH, "kind": "characteristic" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["valueHex"], "64");
+        assert!(body["timestamp"].as_u64().unwrap() > 0);
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/gatt/read",
+            Some(json!({ "path": DESC_PATH, "kind": "descriptor" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["valueHex"], "0100");
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/gatt/write",
+            Some(json!({
+                "path": CHAR_PATH,
+                "kind": "characteristic",
+                "valueHex": "01 02",
+                "writeType": "command"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true, "byteCount": 2 }));
+        assert_eq!(mock.last_write_type().as_deref(), Some("command"));
+        assert_eq!(
+            Vec::<u8>::try_from(
+                mock.property(CHAR_PATH, "org.bluez.GattCharacteristic1", "Value")
+                    .unwrap()
+            )
+            .unwrap(),
+            vec![1, 2]
+        );
+
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/gatt/write",
+            Some(json!({
+                "path": DESC_PATH,
+                "kind": "descriptor",
+                "valueHex": "01"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true, "byteCount": 1 }));
+        assert_eq!(mock.last_write_type().as_deref(), Some("request"));
+
+        for enable in [true, true, false, false] {
+            let (status, body) = send(
+                &app,
+                "POST",
+                "/api/gatt/notify",
+                Some(json!({ "path": CHAR_PATH, "enable": enable })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "enable={enable}");
+            assert_eq!(body, json!({ "ok": true, "notifying": enable }));
+        }
+        assert!(!bool::try_from(
+            mock.property(CHAR_PATH, "org.bluez.GattCharacteristic1", "Notifying")
+                .unwrap()
+        )
+        .unwrap());
+
+        mock.fail_next("ReadValue", "org.bluez.Error.NotAuthorized", "pair first");
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/gatt/read",
+            Some(json!({ "path": CHAR_PATH, "kind": "characteristic" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body["error"],
+            "Not authorized. The device may need to be paired or trusted first (pair first)"
+        );
+    }
+
 }

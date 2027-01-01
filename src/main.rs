@@ -5,6 +5,10 @@ mod hexutil;
 mod state;
 mod uuid_names;
 
+#[cfg(test)]
+#[path = "../tests/mock_bluez/mod.rs"]
+mod mock_bluez;
+
 use std::net::SocketAddr;
 use std::path::Path;
 
